@@ -179,6 +179,86 @@ def step_script(name: str) -> str:
     return textwrap.dedent(match.group(2))
 
 
+GH_STUB = """#!/bin/sh
+# Stub gh: `release view` succeeds iff $RELEASE_EXISTS=1; `pr list` applies
+# its --jq filter with the real jq to the JSON in $PRS_JSON.
+case "$1 $2" in
+  "release view") [ "$RELEASE_EXISTS" = 1 ] && exit 0; echo "release not found" >&2; exit 1 ;;
+  "pr list")
+    while [ $# -gt 0 ]; do
+      [ "$1" = --jq ] && { printf '%s' "$PRS_JSON" | jq -r "$2"; exit; }
+      shift
+    done
+    printf '%s' "$PRS_JSON" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+"""
+
+
+def run_exists_step(release_exists: bool, prs: list[dict], force: str = "false",
+                    tag: str = "contribute-0123456789ab", formula: str = "contribute") -> dict[str, str]:
+    """Run 'Check for existing release' with gh stubbed; return its GITHUB_OUTPUT."""
+    with tempfile.TemporaryDirectory() as tmp:
+        bindir = Path(tmp) / "bin"
+        bindir.mkdir()
+        gh = bindir / "gh"
+        gh.write_text(GH_STUB)
+        gh.chmod(0o755)
+        out = Path(tmp) / "output"
+        out.touch()
+        subprocess.run(
+            ["bash", "-c", step_script("Check for existing release")],
+            cwd=tmp,
+            env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
+                 "TAG": tag, "FORMULA": formula, "FORCE": force,
+                 "RELEASE_EXISTS": "1" if release_exists else "0", "PRS_JSON": json.dumps(prs)},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq is required")
+class ExistingReleaseStepTests(unittest.TestCase):
+    """A published release without a generated PR must not strand its digest (#392)."""
+
+    TAG = "contribute-0123456789ab"
+
+    def pr(self, tag: str) -> dict:
+        return {"title": f"✨ tap: generated contribute formula {tag}"}
+
+    def test_no_release_builds(self):
+        self.assertEqual(run_exists_step(False, []), {"exists": "false"})
+
+    def test_force_builds_without_resume(self):
+        self.assertEqual(run_exists_step(True, [self.pr(self.TAG)], force="true"), {"exists": "false"})
+
+    def test_release_carried_by_a_pr_is_skipped(self):
+        self.assertEqual(run_exists_step(True, [self.pr("contribute-ffffffffffff"), self.pr(self.TAG)]),
+                         {"exists": "true"})
+
+    def test_stranded_release_resumes(self):
+        self.assertEqual(run_exists_step(True, []), {"exists": "false", "resume": "true"})
+        self.assertEqual(run_exists_step(True, [self.pr("contribute-ffffffffffff")]),
+                         {"exists": "false", "resume": "true"})
+
+    def test_tag_match_is_exact_suffix(self):
+        # contribute-0123456789ab must not be satisfied by a PR for a longer tag.
+        self.assertEqual(run_exists_step(True, [self.pr(self.TAG + "cd")])["exists"], "false")
+
+    def test_checks_the_channel_branch_with_all_states(self):
+        script = step_script("Check for existing release")
+        self.assertIn('--head "generated/${FORMULA}" --state all', script)
+
+    def test_publish_clobbers_only_on_force_or_resume(self):
+        script = step_script("Publish release assets")
+        self.assertIn('if [ "$FORCE" != "true" ] && [ "$RESUME" != "true" ]; then', script)
+        text = CONVERT_YML.read_text()
+        self.assertIn("RESUME: ${{ needs.resolve.outputs.resume }}", text)
+        self.assertIn("resume: ${{ steps.exists.outputs.resume }}", text)
+
+
 class InstallApptainerStepTests(unittest.TestCase):
     """A hung Launchpad call must fail fast so the retry loop can recover."""
 

@@ -19,7 +19,8 @@ until upgraded; only new installs and upgrades are affected.
 ## Why a plain upstream rollback is not enough
 
 `convert.yml` resolves `ghcr.io/hivecommons/hive-contributor:<channel>` to a
-digest and exits early when a release `contribute-<digest12>` already exists.
+digest and exits early when a release `contribute-<digest12>` already exists
+and a `generated/<formula>` PR (open, merged or closed) already carried it.
 If upstream re-points `stable` to a previous digest whose release still exists,
 the workflow does nothing and the formula keeps the bad digest. Roll back the
 formula explicitly using one of the options below.

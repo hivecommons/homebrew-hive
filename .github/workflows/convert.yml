@@ -39,6 +39,7 @@ jobs:
     timeout-minutes: 10
     permissions:
       contents: read
+      pull-requests: read
     outputs:
       channel: ${{ steps.meta.outputs.channel }}
       digest: ${{ steps.meta.outputs.digest }}
@@ -49,6 +50,7 @@ jobs:
       version: ${{ steps.meta.outputs.version }}
       image_ref: ${{ steps.meta.outputs.image_ref }}
       exists: ${{ steps.exists.outputs.exists }}
+      resume: ${{ steps.exists.outputs.resume }}
     steps:
       - name: Resolve channel digest
         id: meta
@@ -95,14 +97,29 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           TAG: ${{ steps.meta.outputs.tag }}
+          FORMULA: ${{ steps.meta.outputs.formula }}
           FORCE: ${{ github.event.inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
         run: |
           set -euo pipefail
           if [ "$FORCE" = "true" ]; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
           elif gh release view "$TAG" --json tagName >/dev/null; then
-            echo "exists=true" >> "$GITHUB_OUTPUT"
-            echo "Release $TAG already exists; nothing to do."
+            # A release is only done once a generated PR has carried it. A run
+            # that published the release and then failed before opening the
+            # PR (#392) would otherwise strand the digest: every later run
+            # sees the release, skips, goes green and never opens the PR.
+            # Any PR state counts, so a merged-then-reverted (rollback.md) or
+            # deliberately closed digest is not reopened every six hours.
+            carried=$(gh pr list --head "generated/${FORMULA}" --state all --limit 100 \
+              --json title --jq '[.[] | select(.title | endswith(" " + env.TAG))] | length')
+            if [ "$carried" -gt 0 ]; then
+              echo "exists=true" >> "$GITHUB_OUTPUT"
+              echo "Release $TAG already exists; nothing to do."
+            else
+              echo "exists=false" >> "$GITHUB_OUTPUT"
+              echo "resume=true" >> "$GITHUB_OUTPUT"
+              echo "::warning::Release $TAG exists but no generated/${FORMULA} PR ever carried it; resuming publication."
+            fi
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
           fi
@@ -195,11 +212,14 @@ jobs:
           DIGEST: ${{ needs.resolve.outputs.digest }}
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           FORCE: ${{ github.event.inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
+          RESUME: ${{ needs.resolve.outputs.resume }}
         run: |
           set -euo pipefail
           notes=$(printf 'Hive contributor %s converted to Apptainer SIF.\n\nImage: %s\nDigest: %s' "$CHANNEL" "$IMAGE_REF" "$DIGEST")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            if [ "$FORCE" != "true" ]; then
+            # RESUME: resolve found this release stranded with no generated PR,
+            # so no formula on main points at its assets yet.
+            if [ "$FORCE" != "true" ] && [ "$RESUME" != "true" ]; then
               echo "::error::Release $TAG already exists; refusing to clobber its assets (rerun with force=true to override)"
               exit 1
             fi

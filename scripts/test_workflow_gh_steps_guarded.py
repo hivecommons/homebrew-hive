@@ -29,8 +29,6 @@ THIS_FILE = Path(__file__).resolve()
 # (workflow file, step name) pairs known to be unguarded when the gate landed.
 # Shrink only. Each entry is a step whose shell has never run outside GitHub.
 BASELINE = {
-    ("convert.yml", "Check for existing release"),
-    ("convert.yml", "Publish release assets"),
     ("convert.yml", "Commit generated formula"),
     ("convert.yml", "Release held Tap CI run on the generated PR"),
 }
