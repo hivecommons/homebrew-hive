@@ -75,9 +75,8 @@ release is published. For a new upstream tag `vX.Y.Z`:
 3. Update `version` and `sha256` in `Casks/quorum-companion.rb` (the `url`
    interpolates `version`). Update the macOS floor in `depends_on` and the
    caveats text if upstream raised it.
-4. Open a PR. The `cask` job in `Tap CI` runs `brew style` and
-   `brew audit --cask --strict` on a macOS runner. That audit is offline: it
-   does not download the archive or check the `sha256`, so step 2's checksum
-   is what guards the download. Run
-   `brew fetch --cask hivecommons/hive/quorum-companion` locally against the
-   PR branch to confirm the archive downloads and matches.
+4. Open a PR. The `cask` job in `Tap CI` runs `brew style`,
+   `brew audit --cask --strict` and
+   `brew fetch --cask hivecommons/hive/quorum-companion` on a macOS runner.
+   `brew fetch` downloads the archive and fails if it is missing or does not
+   match the pinned `sha256`.
