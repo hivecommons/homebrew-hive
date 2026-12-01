@@ -173,16 +173,15 @@ Impact: new installs and `brew upgrade --cask` download the bad
 until upgraded.
 
 1. Detect: the `cask` job in `Tap CI` fails on a PR or on `main`. It runs on
-   a macOS runner and does `brew style` plus `brew audit --cask --strict`.
-   Without `--online` that audit is offline: it checks the cask's syntax and
-   stanzas but does not download the archive or verify the `sha256`, so a
-   wrong checksum or a deleted upstream asset still passes green. `Tap CI`
-   also has no schedule. Detection of a bad bump or a missing archive is
-   therefore a user report, an upstream report from
-   `hivecommons/quorum-companion`, or a local check that does fetch:
-   `brew fetch --cask hivecommons/hive/quorum-companion` (fails on a checksum
-   mismatch or a 404). Even a good checksum checks the download, not the app:
-   a broken bundle that matches its `sha256` is only found by launching it.
+   a macOS runner and does `brew style`, `brew audit --cask --strict` and
+   `brew fetch --cask hivecommons/hive/quorum-companion`. The fetch downloads
+   the archive and verifies the pinned `sha256`, so a wrong checksum or a
+   missing upstream asset fails the job. `Tap CI` has no schedule, so an
+   upstream asset deleted or replaced after merge is only caught by the next
+   `Tap CI` run, a user report, an upstream report from
+   `hivecommons/quorum-companion`, or running that `brew fetch` locally.
+   Even a good checksum checks the download, not the app: a broken bundle
+   that matches its `sha256` is only found by launching it.
 2. Revert the bump commit and open a PR against `main`:
 
    ```sh

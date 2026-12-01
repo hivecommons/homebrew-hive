@@ -70,10 +70,12 @@ jobs:
           brew trust hivecommons/hive 2>/dev/null || true
           ruby -c Casks/*.rb
           brew style Casks/*.rb
-          # audit --cask downloads the archive and checks it against the pinned sha256.
+          # audit --cask without --online does not download the archive.
+          # brew fetch downloads it and fails if it does not match the pinned sha256.
           for cask_path in Casks/*.rb; do
             cask_name=$(basename "$cask_path" .rb)
             brew audit --cask --strict "hivecommons/hive/${cask_name}"
+            brew fetch --cask "hivecommons/hive/${cask_name}"
           done
 
   tests:
