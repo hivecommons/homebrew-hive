@@ -237,7 +237,9 @@ they rebuild and republish the current stable release. It:
 
 1. resolves `ghcr.io/hivecommons/hive-contributor:<channel>` to an immutable
    digest;
-2. exits when the release for that digest already exists;
+2. exits when the release for that digest already exists and a
+   `generated/<formula>` PR (open, merged or closed) already carried it;
+   a release that no generated PR ever carried is resumed instead;
 3. builds `amd64` and `arm64` SIF assets on native GitHub runners;
 4. refuses assets at or above GitHub's 2 GB release-asset limit;
 5. publishes a `contribute-<digest>` release (or `contribute-candidate-<digest>`);
