@@ -5,9 +5,9 @@
 class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
-  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-74a5f339d6e9/hive-contributor-amd64.sif.sha256"
-  version "20261201.010405.74a5f339d6e9"
-  sha256 "8436f6513c7e08ad0f7278cf1ae42ffac2260a016010ca20f67f1d6b22faf300"
+  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-230b871f3698/hive-contributor-amd64.sif.sha256"
+  version "20261201.064611.230b871f3698"
+  sha256 "987bb428a3ebc837da949e56bc3cb51269c66312948127e96cf8e7553b2da6cd"
   license "Apache-2.0"
 
   on_linux do
@@ -15,12 +15,12 @@ class Contribute < Formula
 
     resource "sif" do
       on_arm do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-74a5f339d6e9/hive-contributor-arm64.sif"
-        sha256 "3cc5ab85f7886efc3d2816bcd7efab54b241fae60eacbf7544f3631b1fa05c9d"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-230b871f3698/hive-contributor-arm64.sif"
+        sha256 "69015a32b81d5f51278544058d9e5de5d0b2a3af86777ddf32afecdd1b09065c"
       end
       on_intel do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-74a5f339d6e9/hive-contributor-amd64.sif"
-        sha256 "a66bdeef7f0f73698a2b5e54b81c2a62f78c1f421af40685f066d11820af63fa"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-230b871f3698/hive-contributor-amd64.sif"
+        sha256 "70bdedd29ba95f82a2acfcca4ed91a959f2cca458a5267277795c99087df787a"
       end
     end
   end
@@ -33,10 +33,10 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261201.010405.74a5f339d6e9"
+      WRAPPER_VERSION="20261201.064611.230b871f3698"
       CHANNEL="stable"
-      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:74a5f339d6e90acdd0cbaff085151b2279987d797b788235059580453095f7be"
-      IMAGE_DIGEST="sha256:74a5f339d6e90acdd0cbaff085151b2279987d797b788235059580453095f7be"
+      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:230b871f3698c67224334c7435e364975d8e843bf0345c8c1ca2a0e7d8a807b3"
+      IMAGE_DIGEST="sha256:230b871f3698c67224334c7435e364975d8e843bf0345c8c1ca2a0e7d8a807b3"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
@@ -489,7 +489,7 @@ class Contribute < Formula
   def caveats
     <<~EOS
       This formula tracks the stable channel resolved at generation time:
-        ghcr.io/hivecommons/hive-contributor@sha256:74a5f339d6e90acdd0cbaff085151b2279987d797b788235059580453095f7be
+        ghcr.io/hivecommons/hive-contributor@sha256:230b871f3698c67224334c7435e364975d8e843bf0345c8c1ca2a0e7d8a807b3
 
       Linux uses Apptainer natively. Homebrew's apptainer formula is Linux-only;
       on macOS the wrapper uses Docker or Podman when present, or a Lima VM when
@@ -519,7 +519,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261201.010405.74a5f339d6e9",
+      "hive-contribute 20261201.064611.230b871f3698",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
