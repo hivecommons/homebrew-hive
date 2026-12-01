@@ -76,5 +76,8 @@ release is published. For a new upstream tag `vX.Y.Z`:
    interpolates `version`). Update the macOS floor in `depends_on` and the
    caveats text if upstream raised it.
 4. Open a PR. The `cask` job in `Tap CI` runs `brew style` and
-   `brew audit --cask --strict` on a macOS runner, which downloads the archive
-   and checks it against the pinned `sha256`.
+   `brew audit --cask --strict` on a macOS runner. That audit is offline: it
+   does not download the archive or check the `sha256`, so step 2's checksum
+   is what guards the download. Run
+   `brew fetch --cask hivecommons/hive/quorum-companion` locally against the
+   PR branch to confirm the archive downloads and matches.

@@ -172,10 +172,17 @@ Impact: new installs and `brew upgrade --cask` download the bad
 `QuorumCompanion-<version>-macos-arm64.zip`. Installed copies keep working
 until upgraded.
 
-1. Detect: no workflow in this tap builds or audits the cask (`Tap CI` runs
-   `brew style` and `brew audit` on `Formula/*.rb` only), so detection is a
-   user report, an upstream report from `hivecommons/quorum-companion`, or a
-   local `brew audit --cask --strict hivecommons/hive/quorum-companion`.
+1. Detect: the `cask` job in `Tap CI` fails on a PR or on `main`. It runs on
+   a macOS runner and does `brew style` plus `brew audit --cask --strict`.
+   Without `--online` that audit is offline: it checks the cask's syntax and
+   stanzas but does not download the archive or verify the `sha256`, so a
+   wrong checksum or a deleted upstream asset still passes green. `Tap CI`
+   also has no schedule. Detection of a bad bump or a missing archive is
+   therefore a user report, an upstream report from
+   `hivecommons/quorum-companion`, or a local check that does fetch:
+   `brew fetch --cask hivecommons/hive/quorum-companion` (fails on a checksum
+   mismatch or a 404). Even a good checksum checks the download, not the app:
+   a broken bundle that matches its `sha256` is only found by launching it.
 2. Revert the bump commit and open a PR against `main`:
 
    ```sh
