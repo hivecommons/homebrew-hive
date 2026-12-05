@@ -259,6 +259,66 @@ class ExistingReleaseStepTests(unittest.TestCase):
         self.assertIn("resume: ${{ steps.exists.outputs.resume }}", text)
 
 
+def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456789ab") -> tuple[list[str], str]:
+    """Run 'Publish release assets' for an existing release with gh stubbed.
+
+    Return the `gh release` subcommands it ran and the amd64 checksum left in
+    dist/, which is what 'Generate formula' reads next.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        (root / "bin").mkdir()
+        gh = root / "bin" / "gh"
+        gh.write_text(
+            "#!/usr/bin/env bash\n"
+            'echo "$2" >> "$GH_LOG"\n'
+            'if [ "$2" = download ]; then echo published > dist/hive-contributor-amd64.sif.sha256; fi\n'
+        )
+        gh.chmod(0o755)
+        (root / "dist").mkdir()
+        (root / "dist" / "hive-contributor-amd64.sif").write_text("sif")
+        (root / "dist" / "hive-contributor-amd64.sif.sha256").write_text("rebuilt\n")
+        (root / "Formula").mkdir()
+        (root / "Formula" / "contribute.rb").write_text(
+            f'url "https://github.com/o/r/releases/download/{pinned_tag}/hive-contributor-amd64.sif"\n'
+        )
+        subprocess.run(
+            ["bash", "-c", step_script("Publish release assets")],
+            cwd=tmp,
+            env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                 "GH_LOG": str(root / "log"), "GITHUB_OUTPUT": str(root / "out"),
+                 "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event, "TAG": tag,
+                 "FORMULA": "contribute", "CHANNEL": "stable", "DIGEST": "sha256:x",
+                 "IMAGE_REF": "image@sha256:x", "FORCE": "true", "RESUME": ""},
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        return ((root / "log").read_text().split(),
+                (root / "dist" / "hive-contributor-amd64.sif.sha256").read_text().strip())
+
+
+class PublishServedReleaseTests(unittest.TestCase):
+    """A push run must not replace assets whose checksums main's formula pins."""
+
+    TAG = "contribute-0123456789ab"
+
+    def test_push_keeps_served_assets_and_uses_their_checksums(self):
+        calls, sha = run_publish_step("push", self.TAG)
+        self.assertNotIn("upload", calls)
+        self.assertEqual(sha, "published")
+
+    def test_push_replaces_assets_nothing_pins(self):
+        calls, sha = run_publish_step("push", "contribute-ffffffffffff")
+        self.assertIn("upload", calls)
+        self.assertEqual(sha, "rebuilt")
+
+    def test_manual_force_still_replaces_served_assets(self):
+        calls, sha = run_publish_step("workflow_dispatch", self.TAG)
+        self.assertIn("upload", calls)
+        self.assertEqual(sha, "rebuilt")
+
+
 class InstallApptainerStepTests(unittest.TestCase):
     """A hung Launchpad call must fail fast so the retry loop can recover."""
 

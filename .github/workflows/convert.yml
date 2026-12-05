@@ -213,6 +213,7 @@ jobs:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           FORCE: ${{ github.event.inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
           RESUME: ${{ needs.resolve.outputs.resume }}
+          FORMULA: ${{ needs.resolve.outputs.formula }}
         run: |
           set -euo pipefail
           notes=$(printf 'Hive contributor %s converted to Apptainer SIF.\n\nImage: %s\nDigest: %s' "$CHANNEL" "$IMAGE_REF" "$DIGEST")
@@ -223,7 +224,15 @@ jobs:
               echo "::error::Release $TAG already exists; refusing to clobber its assets (rerun with force=true to override)"
               exit 1
             fi
-            gh release upload "$TAG" dist/*.sif dist/*.sha256 --clobber
+            # A rebuilt SIF never matches the old checksum. On a push run, keep
+            # assets the checked-out formula already pins and regenerate the
+            # formula from their checksums, so installs keep working until the
+            # generated PR merges (force=true by hand still replaces them).
+            if [ "$GITHUB_EVENT_NAME" = push ] && grep -qsF "/releases/download/${TAG}/" "Formula/${FORMULA}.rb"; then
+              gh release download "$TAG" --pattern '*.sha256' --dir dist --clobber
+            else
+              gh release upload "$TAG" dist/*.sif dist/*.sha256 --clobber
+            fi
             gh release edit "$TAG" --title "$TAG" --notes "$notes"
           else
             gh release create "$TAG" dist/*.sif dist/*.sha256 \
