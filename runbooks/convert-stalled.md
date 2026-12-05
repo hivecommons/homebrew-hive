@@ -69,6 +69,21 @@ gh workflow run convert.yml --repo hivecommons/homebrew-hive \
   -f channel=stable -f force=true
 ```
 
+A manual `force=true` run replaces the release's SIF assets even when the
+formula on `main` already pins them, and a rebuilt SIF never matches the old
+checksum. Check first (use `Formula/contribute-candidate.rb` and the
+`contribute-candidate-<digest12>` tag for the candidate channel):
+
+```sh
+git fetch origin main
+git show origin/main:Formula/contribute.rb | grep -F "/releases/download/contribute-<digest12>/"
+```
+
+A match means new installs of that formula fail checksum verification from the
+moment the assets are replaced until the generated PR merges, so have a
+maintainer ready to merge it. If the run fails after "Publish release assets",
+run it again with `force=true` until it opens that PR.
+
 Do not use `force=true` while upstream `stable` points at a known-bad digest;
 follow [rollback.md](rollback.md) first.
 
