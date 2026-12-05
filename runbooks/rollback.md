@@ -67,7 +67,10 @@ New installs use the restored formula.
      -f channel=stable -f force=true
    ```
 
-3. Review and merge the generated PR (`generated/contribute`).
+3. Review and merge the generated PR (`generated/contribute`). If the formula
+   on `main` already pins the digest being rebuilt, installs fail checksum
+   verification until this PR merges; see
+   [Recover](convert-stalled.md#recover).
 
 Use Option A when the bad image is still `stable` upstream and you need the tap
 fixed first; fix upstream afterwards so the next six-hourly run does not
