@@ -14,6 +14,8 @@ were written for `hivecommons/hive` and do not apply to this tap.
   `.github/workflows/convert.yml` instead.
 - `Formula/hotshot.rb` and `Formula/crux.rb` are hand-maintained and edited
   by pull request.
+- `Casks/quorum-companion.rb` is a hand-maintained cask, also edited by pull
+  request; `Formula/README.md` has its bump checklist.
 
 The full rules are in the README's [Contributing](README.md#contributing)
 section and [`Formula/README.md`](Formula/README.md), which has the `brew`
