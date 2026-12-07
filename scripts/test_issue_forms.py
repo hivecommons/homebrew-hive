@@ -3,8 +3,8 @@
 GitHub validates issue forms only when someone opens the chooser, so a broken
 form or a stale dropdown is invisible to CI. These tests check the structure
 GitHub requires and pin the dropdowns that enumerate repository facts to
-their sources of truth: the Formula dropdown to Formula/*.rb and the Runtime
-dropdown to the HIVE_CONTRIBUTE_RUNTIME values the wrapper accepts.
+their sources of truth: the Formula dropdown to Formula/*.rb and Casks/*.rb and
+the Runtime dropdown to the HIVE_CONTRIBUTE_RUNTIME values the wrapper accepts.
 """
 
 from __future__ import annotations
@@ -21,6 +21,7 @@ except ImportError:  # pragma: no cover - exercised only where PyYAML is absent
 REPO_ROOT = Path(__file__).resolve().parent.parent
 TEMPLATE_DIR = REPO_ROOT / ".github" / "ISSUE_TEMPLATE"
 FORMULA_DIR = REPO_ROOT / "Formula"
+CASK_DIR = REPO_ROOT / "Casks"
 WRAPPER = REPO_ROOT / "scripts" / "contribute-wrapper.sh.in"
 
 # https://docs.github.com/en/communities/using-templates-to-encourage-useful-issues-and-pull-requests/syntax-for-githubs-form-schema
@@ -50,6 +51,17 @@ def dropdown_options(form: dict, field_id: str) -> list[str]:
 
 def formula_names() -> set[str]:
     return {p.stem for p in FORMULA_DIR.glob("*.rb")}
+
+
+def cask_names() -> set[str]:
+    return {p.stem for p in CASK_DIR.glob("*.rb")}
+
+
+def cask_homepage(name: str) -> str:
+    match = re.search(r'^\s*homepage "([^"]+)"', (CASK_DIR / f"{name}.rb").read_text(), re.M)
+    if not match:
+        raise AssertionError(f"cask {name} has no homepage")
+    return match.group(1)
 
 
 def wrapper_runtimes() -> set[str]:
@@ -154,6 +166,14 @@ class IssueChooserConfigTests(unittest.TestCase):
         urls = [link["url"] for link in self.config["contact_links"]]
         self.assertIn("https://github.com/hivecommons/.github/blob/main/SECURITY.md", urls)
 
+    def test_every_cask_has_an_upstream_contact_link(self):
+        # Like hotshot and crux, an app installed from a cask has its own tracker.
+        urls = [link["url"] for link in self.config["contact_links"]]
+        for name in cask_names():
+            with self.subTest(cask=name):
+                tracker = cask_homepage(name) + "/issues"
+                self.assertTrue(any(url.startswith(tracker) for url in urls), tracker)
+
     def test_community_contact_links_match_hive(self):
         # Same Discord, Twitch and meeting targets as the hive README's Community section.
         urls = [link["url"] for link in self.config["contact_links"]]
@@ -203,6 +223,11 @@ class ContributingGuideTests(unittest.TestCase):
             with self.subTest(template=template):
                 self.assertTrue((TEMPLATE_DIR / template).is_file(), template)
 
+    def test_names_every_cask_file(self):
+        for name in cask_names():
+            with self.subTest(cask=name):
+                self.assertIn(f"Casks/{name}.rb", self.guide)
+
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
 class BugReportContractTests(unittest.TestCase):
@@ -211,11 +236,11 @@ class BugReportContractTests(unittest.TestCase):
     def setUp(self):
         self.form = load_yaml(TEMPLATE_DIR / "bug_report.yml")
 
-    def test_formula_dropdown_lists_every_formula_in_the_tap(self):
+    def test_formula_dropdown_lists_every_formula_and_cask_in_the_tap(self):
         options = dropdown_options(self.form, "formula")
         # Options may carry a parenthesised hint, e.g. "contribute (hive-contribute)".
         listed = {option.split(" (", 1)[0].strip() for option in options}
-        self.assertEqual(listed, formula_names())
+        self.assertEqual(listed, formula_names() | cask_names())
 
     def test_runtime_dropdown_matches_wrapper_accepted_set(self):
         options = dropdown_options(self.form, "runtime")
@@ -243,6 +268,9 @@ class BugReportContractTests(unittest.TestCase):
         intro = self.form["body"][0]["attributes"]["value"]
         self.assertIn("https://github.com/hivecommons/hotshot/issues", intro)
         self.assertIn("https://github.com/hivecommons/hive/issues", intro)
+        for name in cask_names():
+            with self.subTest(cask=name):
+                self.assertIn(cask_homepage(name) + "/issues", intro)
 
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
@@ -252,7 +280,7 @@ class FeatureRequestContractTests(unittest.TestCase):
 
     def test_area_dropdown_covers_hand_maintained_formulae(self):
         options = dropdown_options(self.form, "area")
-        hand_maintained = formula_names() - {"contribute"}
+        hand_maintained = (formula_names() - {"contribute"}) | cask_names()
         joined = " ".join(options).lower()
         for name in hand_maintained:
             with self.subTest(formula=name):
@@ -263,6 +291,8 @@ class FeatureRequestContractTests(unittest.TestCase):
         self.assertIn("Formula/contribute*.rb", intro)
         for name in formula_names() - {"contribute"}:
             self.assertIn(f"Formula/{name}.rb", intro)
+        for name in cask_names():
+            self.assertIn(f"Casks/{name}.rb", intro)
 
 
 if __name__ == "__main__":
