@@ -155,10 +155,16 @@ def main() -> int:
         protected = protected_tags(args.repo, args.protect_tag)
         report = plan(releases, protected, args.keep, args.min_age_days, datetime.now(timezone.utc))
         if args.delete:
-            for data in report.values():
-                for tag in data["candidates"]:
+            pending = [tag for data in report.values() for tag in data["candidates"]]
+            for done, tag in enumerate(pending):
+                try:
                     delete_release(args.repo, tag)
-                    print(f"deleted {tag}")
+                except ApiError:
+                    # The step is continue-on-error and the summary below is skipped, so say what is left.
+                    remaining = " ".join(pending[done:])
+                    print(f"deleted {done} of {len(pending)} prune candidates; not deleted: {remaining}", file=sys.stderr)
+                    raise
+                print(f"deleted {tag}")
     except (ApiError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
