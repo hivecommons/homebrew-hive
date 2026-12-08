@@ -231,6 +231,22 @@ class DeleteTests(unittest.TestCase):
                 mock.patch("builtins.print"):
             self.assertEqual(prune.main(), 1)
 
+    def test_delete_failure_reports_what_was_left(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50),
+                    rel("contribute-cccccccccccc", 60)]
+        # The first candidate deletes, the second fails: both it and the third are still there.
+        with mock.patch.object(prune, "fetch_releases", return_value=releases), \
+                mock.patch.object(prune, "protected_tags", return_value=set()), \
+                mock.patch.object(prune, "delete_release", side_effect=[None, prune.ApiError("boom")]), \
+                mock.patch("sys.argv", ["prune", "--repo", "o/r", "--keep", "0", "--delete"]), \
+                mock.patch("builtins.print") as out:
+            self.assertEqual(prune.main(), 1)
+        stderr = [c.args[0] for c in out.call_args_list if c.kwargs.get("file") is prune.sys.stderr]
+        self.assertIn(
+            "deleted 1 of 3 prune candidates; not deleted: contribute-bbbbbbbbbbbb contribute-cccccccccccc",
+            stderr,
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

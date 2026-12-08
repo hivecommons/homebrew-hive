@@ -87,6 +87,11 @@ window is tunable with `CONTRIBUTE_RELEASE_KEEP` and
 `CONTRIBUTE_RELEASE_MIN_AGE_DAYS`. Set `CONTRIBUTE_RELEASE_PRUNE` back to
 anything else to stop pruning.
 
+A failed prune never blocks publication (the step is `continue-on-error`), so
+check the "Prune old generated releases" step log: a deletion failure prints
+`deleted N of M prune candidates; not deleted: <tags>` before the error, and
+the next publishing run plans them again.
+
 A pruned release and its tag are gone: Option A cannot restore a formula that
 points at one, and old formula URLs return 404. To roll back to a pruned
 digest, use Option B after upstream points the channel at that digest; the
