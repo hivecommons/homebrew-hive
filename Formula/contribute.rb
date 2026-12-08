@@ -5,9 +5,9 @@
 class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
-  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-9512b0c005a5/hive-contributor-amd64.sif.sha256"
-  version "20261208.123218.9512b0c005a5"
-  sha256 "416476df879e7b4709672ef2e886d0a6f434542a48a936f17bfd3db74e8efa07"
+  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-8e5ec3770603/hive-contributor-amd64.sif.sha256"
+  version "20261208.150233.8e5ec3770603"
+  sha256 "dc7d39b4dee5348d23bc6b2b9bfde8736604a1864e9f377fdbe20d07ab2554f0"
   license "Apache-2.0"
 
   on_linux do
@@ -15,12 +15,12 @@ class Contribute < Formula
 
     resource "sif" do
       on_arm do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-9512b0c005a5/hive-contributor-arm64.sif"
-        sha256 "ef29d5e9171f0e5d2abafbf5b51313f516517b21fe7ea97ded6d85951b5035c4"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-8e5ec3770603/hive-contributor-arm64.sif"
+        sha256 "5da7dc9b3409b9758708fd40790a3c6a28edde4daf61987ed8db9d90ddd82c0d"
       end
       on_intel do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-9512b0c005a5/hive-contributor-amd64.sif"
-        sha256 "c8d6d76a79e8893d20dc3caaefd584ead428b944ca180852777b8e9357c33bad"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-8e5ec3770603/hive-contributor-amd64.sif"
+        sha256 "adefb2f5a75d13fddebf7de98d3d9e501bd35f53e16c3f3a1cd3a7f3a54a5d26"
       end
     end
   end
@@ -33,10 +33,10 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261208.123218.9512b0c005a5"
+      WRAPPER_VERSION="20261208.150233.8e5ec3770603"
       CHANNEL="stable"
-      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:9512b0c005a5060f11499c629dbee3b51f287deb39f891bc228f0ed2e12b9e0b"
-      IMAGE_DIGEST="sha256:9512b0c005a5060f11499c629dbee3b51f287deb39f891bc228f0ed2e12b9e0b"
+      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:8e5ec377060375ff3afc0de71ca3de8e1e12590f69f93206face5f91cb8ef864"
+      IMAGE_DIGEST="sha256:8e5ec377060375ff3afc0de71ca3de8e1e12590f69f93206face5f91cb8ef864"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
@@ -191,10 +191,12 @@ class Contribute < Formula
         done < <(git_https_env)
       }
 
-      # Run arguments shared by the native and Lima apptainer paths.
+      # Container options shared by `apptainer run` and `instance start`, on
+      # the native and Lima paths. --pwd is an action flag (run/exec) that
+      # instance start rejects, so the callers that accept it add it.
       apptainer_args=()
       build_apptainer_args() {
-        apptainer_args=(run --containall --writable-tmpfs --pwd /home/dev)
+        apptainer_args=(--containall --writable-tmpfs)
         apptainer_args+=(--bind "$workspace:$container_workspace")
         apptainer_args+=(--bind "$config_dir:$container_config")
         apptainer_args+=(--bind "$state_dir/home:/home/dev/.local/state/hive")
@@ -231,7 +233,7 @@ class Contribute < Formula
           echo "hive-contribute: interactive Apptainer needs a terminal; set CONTRIBUTOR_MODE=headless for non-TTY use." >&2
           exit 2
         fi
-        apptainer instance start "${apptainer_args[@]:1}" "$image" "$name" || exit $?
+        apptainer instance start "${apptainer_args[@]}" "$image" "$name" || exit $?
         # Only install cleanup after start succeeds: a name collision must
         # never stop another invocation's instance.
         cleanup_instance() {
@@ -247,14 +249,14 @@ class Contribute < Formula
         trap 'exit 130' INT
         trap 'exit 143' TERM
         trap 'exit 129' HUP
-        apptainer run "instance://$name" "$@" &
+        apptainer run --pwd /home/dev "instance://$name" "$@" &
         relay_pid=$!
         # instance start returns before the relay creates its detached pane.
         for ((attempt = 0; attempt < TMUX_WAIT_SECONDS; attempt++)); do
           if apptainer exec "instance://$name" tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
             # Preserve the terminal stdin for the background child; waiting on
             # its PID lets signal traps run promptly while the pane is attached.
-            apptainer exec "instance://$name" tmux attach -t "$TMUX_SESSION" <&0 &
+            apptainer exec --pwd /home/dev "instance://$name" tmux attach -t "$TMUX_SESSION" <&0 &
             attach_pid=$!
             status=0
             wait "$attach_pid" || status=$?
@@ -278,7 +280,7 @@ class Contribute < Formula
         export_apptainer_env
         build_apptainer_args
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
-          exec apptainer "${apptainer_args[@]}" "$SIF_PATH" "$@"
+          exec apptainer run --pwd /home/dev "${apptainer_args[@]}" "$SIF_PATH" "$@"
         fi
         apptainer_interactive "$SIF_PATH" "$@"
         exit $?
@@ -353,7 +355,7 @@ class Contribute < Formula
           printf 'export %s=%q\n' "$name" "${!name}"
         done < <(compgen -e APPTAINERENV_) >"$lima_env_file"
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
-          limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
+          limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" run --pwd /home/dev "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
         else
           # Transfer the shared lifecycle code and bind array along with the
           # environment; secrets remain in the private file, never in argv.
@@ -489,7 +491,7 @@ class Contribute < Formula
   def caveats
     <<~EOS
       This formula tracks the stable channel resolved at generation time:
-        ghcr.io/hivecommons/hive-contributor@sha256:9512b0c005a5060f11499c629dbee3b51f287deb39f891bc228f0ed2e12b9e0b
+        ghcr.io/hivecommons/hive-contributor@sha256:8e5ec377060375ff3afc0de71ca3de8e1e12590f69f93206face5f91cb8ef864
 
       Linux uses Apptainer natively. Homebrew's apptainer formula is Linux-only;
       on macOS the wrapper uses Docker or Podman when present, or a Lima VM when
@@ -519,7 +521,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261208.123218.9512b0c005a5",
+      "hive-contribute 20261208.150233.8e5ec3770603",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
