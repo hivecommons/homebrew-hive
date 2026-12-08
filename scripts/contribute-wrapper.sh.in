@@ -159,10 +159,12 @@
         done < <(git_https_env)
       }
 
-      # Run arguments shared by the native and Lima apptainer paths.
+      # Container options shared by `apptainer run` and `instance start`, on
+      # the native and Lima paths. --pwd is an action flag (run/exec) that
+      # instance start rejects, so the callers that accept it add it.
       apptainer_args=()
       build_apptainer_args() {
-        apptainer_args=(run --containall --writable-tmpfs --pwd /home/dev)
+        apptainer_args=(--containall --writable-tmpfs)
         apptainer_args+=(--bind "$workspace:$container_workspace")
         apptainer_args+=(--bind "$config_dir:$container_config")
         apptainer_args+=(--bind "$state_dir/home:/home/dev/.local/state/hive")
@@ -199,7 +201,7 @@
           echo "@BINARY@: interactive Apptainer needs a terminal; set CONTRIBUTOR_MODE=headless for non-TTY use." >&2
           exit 2
         fi
-        apptainer instance start "${apptainer_args[@]:1}" "$image" "$name" || exit $?
+        apptainer instance start "${apptainer_args[@]}" "$image" "$name" || exit $?
         # Only install cleanup after start succeeds: a name collision must
         # never stop another invocation's instance.
         cleanup_instance() {
@@ -215,14 +217,14 @@
         trap 'exit 130' INT
         trap 'exit 143' TERM
         trap 'exit 129' HUP
-        apptainer run "instance://$name" "$@" &
+        apptainer run --pwd /home/dev "instance://$name" "$@" &
         relay_pid=$!
         # instance start returns before the relay creates its detached pane.
         for ((attempt = 0; attempt < TMUX_WAIT_SECONDS; attempt++)); do
           if apptainer exec "instance://$name" tmux has-session -t "$TMUX_SESSION" 2>/dev/null; then
             # Preserve the terminal stdin for the background child; waiting on
             # its PID lets signal traps run promptly while the pane is attached.
-            apptainer exec "instance://$name" tmux attach -t "$TMUX_SESSION" <&0 &
+            apptainer exec --pwd /home/dev "instance://$name" tmux attach -t "$TMUX_SESSION" <&0 &
             attach_pid=$!
             status=0
             wait "$attach_pid" || status=$?
@@ -246,7 +248,7 @@
         export_apptainer_env
         build_apptainer_args
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
-          exec apptainer "${apptainer_args[@]}" "$SIF_PATH" "$@"
+          exec apptainer run --pwd /home/dev "${apptainer_args[@]}" "$SIF_PATH" "$@"
         fi
         apptainer_interactive "$SIF_PATH" "$@"
         exit $?
@@ -321,7 +323,7 @@
           printf 'export %s=%q\n' "$name" "${!name}"
         done < <(compgen -e APPTAINERENV_) >"$lima_env_file"
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
-          limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
+          limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" run --pwd /home/dev "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
         else
           # Transfer the shared lifecycle code and bind array along with the
           # environment; secrets remain in the private file, never in argv.
