@@ -242,8 +242,8 @@ class RenderTests(unittest.TestCase):
                 text = gen.render(args)
                 self.assertIn('apptainer instance start', text)
                 self.assertIn('TMUX_SESSION="contributor"', text)
-                self.assertIn('apptainer exec "instance://$name" tmux attach -t "$TMUX_SESSION"', text)
-                self.assertIn('apptainer_args=(run --containall', text)
+                self.assertIn('apptainer exec --pwd /home/dev "instance://$name" tmux attach -t "$TMUX_SESSION"', text)
+                self.assertIn('apptainer_args=(--containall', text)
                 self.assertIn('Set CONTRIBUTOR_MODE=headless for non-TTY use', text)
                 self.assertIn('Interactive Apptainer (Linux or Lima) starts a named instance', text)
 
@@ -571,7 +571,7 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         calls = [record["argv"] for record in self.instance_records()]
         self.assertEqual(calls[0][-2:], [plan["image"], plan["container_name"]])
-        self.assertIn(["exec", f"instance://{plan['container_name']}", "tmux", "attach", "-t", plan["tmux_session"]], calls)
+        self.assertIn(["exec", "--pwd", "/home/dev", f"instance://{plan['container_name']}", "tmux", "attach", "-t", plan["tmux_session"]], calls)
         self.assertEqual([calls[0][i + 1] for i, a in enumerate(calls[0]) if a == "--bind"], binds)
 
     def test_dry_run_headless_lima_and_docker_plans(self):
@@ -619,7 +619,7 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(proc.returncode, 0, proc.stderr)
         argv, env = self.stub_record()
 
-        self.assertEqual(argv[:4], ["run", "--containall", "--writable-tmpfs", "--pwd"])
+        self.assertEqual(argv[:5], ["run", "--pwd", "/home/dev", "--containall", "--writable-tmpfs"])
         self.assertEqual(argv[-4:], [str(self.libexec / "hive-contributor-stable.sif"), "relay", "--flag", "value"])
 
         self.assertEqual(self.forwarded(argv, env, "HIVE_REGISTRATION_TOKEN"), "reg-token-value")
@@ -721,7 +721,11 @@ class WrapperTests(unittest.TestCase):
                     records = self.instance_records()
                     calls = [record["argv"] for record in records]
                     start = calls[0]
-                    self.assertEqual(start[:5], ["instance", "start", "--containall", "--writable-tmpfs", "--pwd"])
+                    self.assertEqual(start[:4], ["instance", "start", "--containall", "--writable-tmpfs"])
+                    # Apptainer registers --pwd/--cwd only for exec/shell/run/test;
+                    # instance start fails with "unknown flag" if either is passed.
+                    self.assertNotIn("--pwd", start)
+                    self.assertNotIn("--cwd", start)
                     image = (str(self.libexec / "hive-contributor-stable.sif") if runtime == "apptainer"
                              else f"docker://{self.args.image_ref}")
                     self.assertEqual(start[-2:], [image, name])
@@ -729,8 +733,8 @@ class WrapperTests(unittest.TestCase):
                     self.assertEqual(records[0]["env"]["APPTAINERENV_HIVE_CONTAINER_NAME"], name)
                     self.assertEqual(records[0]["env"]["APPTAINERENV_HIVE_CONTAINER_RUNTIME"], "apptainer")
                     self.assertEqual(records[0]["env"]["APPTAINERENV_GH_TOKEN"], "test-token")
-                    self.assertIn(["run", f"instance://{name}", "relay", "arg with spaces"], calls)
-                    attach = ["exec", f"instance://{name}", "tmux", "attach", "-t", "contributor"]
+                    self.assertIn(["run", "--pwd", "/home/dev", f"instance://{name}", "relay", "arg with spaces"], calls)
+                    attach = ["exec", "--pwd", "/home/dev", f"instance://{name}", "tmux", "attach", "-t", "contributor"]
                     self.assertEqual(calls[-2:], [attach, ["instance", "stop", name]])
                     self.assertGreaterEqual(sum("has-session" in c for c in calls), 2)
                     self.assertNotIn("test-token", json.dumps(calls))
@@ -1389,7 +1393,7 @@ class WrapperTests(unittest.TestCase):
         self.assertEqual(placeholder, "_")
         self.assertTrue(env_file_arg.startswith(f"{self.home}/.local/state/hive/contribute/lima-env."), env_file_arg)
         rest = argv[7:]
-        self.assertEqual(rest[:4], ["run", "--containall", "--writable-tmpfs", "--pwd"])
+        self.assertEqual(rest[:5], ["run", "--pwd", "/home/dev", "--containall", "--writable-tmpfs"])
         self.assertEqual(rest[-3:], [f"docker://{self.args.image_ref}", "relay", "--flag"])
         binds = [rest[i + 1] for i, a in enumerate(rest) if a == "--bind"]
         self.assertIn(f"{self.tmp / 'workspace'}:/home/dev/workspace", binds)
