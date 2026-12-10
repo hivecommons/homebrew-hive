@@ -65,8 +65,9 @@ To bump `crux` to a new upstream tag `vX.Y.Z`:
 
 ## Bumping the `quorum-companion` cask
 
-The cask has no scheduled upstream-drift check; bump it by hand when a new
-release is published. For a new upstream tag `vX.Y.Z`:
+`.github/workflows/quorum-companion.yml` checks weekly that the pinned archive
+still downloads and matches its `sha256`, and opens a
+`quorum-companion cask behind upstream` issue when a newer release exists. For a new upstream tag `vX.Y.Z`:
 
 1. Confirm the tag and GitHub Release exist at hivecommons/quorum-companion and
    carry `QuorumCompanion-X.Y.Z-macos-arm64.zip`.

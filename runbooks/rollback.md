@@ -184,10 +184,10 @@ until upgraded.
    a macOS runner and does `brew style`, `brew audit --cask --strict` and
    `brew fetch --cask hivecommons/hive/quorum-companion`. The fetch downloads
    the archive and verifies the pinned `sha256`, so a wrong checksum or a
-   missing upstream asset fails the job. `Tap CI` has no schedule, so an
-   upstream asset deleted or replaced after merge is only caught by the next
-   `Tap CI` run, a user report, an upstream report from
-   `hivecommons/quorum-companion`, or running that `brew fetch` locally.
+   missing upstream asset fails the job. An upstream asset deleted or
+   replaced after merge is caught by the weekly `quorum-companion cask`
+   workflow, which runs the same `brew fetch` and opens a
+   `quorum-companion cask failing` issue until a later scheduled run is green.
    Even a good checksum checks the download, not the app: a broken bundle
    that matches its `sha256` is only found by launching it.
 2. Revert the bump commit and open a PR against `main`:
