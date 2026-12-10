@@ -1,10 +1,10 @@
 """Tests for the "tracking issue" steps shared by four workflows.
 
-crux.yml and hotshot.yml also open a "formula behind upstream" issue from
-their hand-copied "Check upstream release" step; those two steps are covered
-at the bottom of this file.
+crux.yml, hotshot.yml and quorum-companion.yml also open a "behind upstream"
+issue from their hand-copied "Check upstream release" step; those steps are
+covered at the bottom of this file.
 
-convert.yml, crux.yml and hotshot.yml each end in a notify-failure job that
+convert.yml, crux.yml, hotshot.yml and quorum-companion.yml each end in a notify-failure job that
 keeps exactly one issue open while scheduled runs are red and closes it when
 a later scheduled run is green; convert-freshness.yml does the same for the
 convert.yml schedule itself going quiet. Each step is a hand-copied shell
@@ -310,6 +310,11 @@ class HotshotNotifyFailureTests(UpstreamNotifyFailureBase):
     title = "hotshot formula failing"
 
 
+class QuorumCompanionNotifyFailureTests(UpstreamNotifyFailureBase):
+    workflow = "quorum-companion.yml"
+    title = "quorum-companion cask failing"
+
+
 class ConvertNotifyFailureTests(NotifyFailureBase):
     workflow = "convert.yml"
     title = "Convert pipeline failing"
@@ -470,6 +475,27 @@ class HotshotCheckUpstreamTests(CheckUpstreamBase):
 
     def url(self, tag: str) -> str:
         return f"https://github.com/hivecommons/hotshot/archive/refs/tags/{tag}.tar.gz"
+
+
+class QuorumCompanionCheckUpstreamTests(CheckUpstreamBase):
+    """The cask pins a `version` stanza (its url interpolates it), not a tagged url."""
+
+    workflow = "quorum-companion.yml"
+    formula = "quorum-companion"
+
+    def setUp(self):
+        super().setUp()
+        self.title = "quorum-companion cask behind upstream"
+
+    def url(self, tag: str) -> str:
+        return f"https://github.com/hivecommons/quorum-companion/releases/download/{tag}/QuorumCompanion-{tag[1:]}-macos-arm64.zip"
+
+    def write_formula(self, url_line: str) -> None:
+        match = re.search(r"/download/v([0-9.]+)/", url_line)
+        stanza = f'  version "{match.group(1)}"\n' if match else url_line
+        path = self.checkout / "Casks" / "quorum-companion.rb"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(f'cask "quorum-companion" do\n{stanza}end\n')
 
 
 del TrackingIssueStepBase, TrackingIssueContract, NotifyFailureBase, UpstreamNotifyFailureBase, CheckUpstreamBase

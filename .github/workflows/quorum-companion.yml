@@ -1,0 +1,119 @@
+name: quorum-companion cask
+
+# Casks/quorum-companion.rb is hand-maintained and pins a prebuilt macOS
+# archive by sha256. Tap CI fetches it only when a PR or push runs, so an
+# upstream asset deleted or replaced after merge, or a newer upstream release,
+# went unnoticed. This job fetches the cask weekly (and whenever it, or this
+# job, changes) and keeps one tracking issue open per signal, like crux.yml
+# and hotshot.yml.
+on:
+  pull_request:
+    paths:
+      - Casks/quorum-companion.rb
+      - .github/workflows/quorum-companion.yml
+  push:
+    branches: [main]
+    paths:
+      - Casks/quorum-companion.rb
+      - .github/workflows/quorum-companion.yml
+  schedule:
+    - cron: "57 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  quorum-companion:
+    runs-on: macos-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Tap this checkout
+        run: |
+          set -euo pipefail
+          # `brew tap <path>` clones committed HEAD, so overlay the PR's working
+          # copy of the cask into the tap before fetching it.
+          brew tap hivecommons/hive "$PWD"
+          # Homebrew now refuses to load casks from non-official taps until trusted.
+          brew trust hivecommons/hive 2>/dev/null || true
+          cp Casks/quorum-companion.rb "$(brew --repository hivecommons/hive)/Casks/quorum-companion.rb"
+
+      - name: Audit and fetch
+        run: |
+          set -euo pipefail
+          brew style Casks/quorum-companion.rb
+          brew audit --cask --strict hivecommons/hive/quorum-companion
+          # Downloads the archive and fails if it no longer matches the pinned sha256.
+          brew fetch --cask --force hivecommons/hive/quorum-companion
+
+  check-upstream:
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    concurrency:
+      group: quorum-companion-upstream-check
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Check upstream release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          pinned=$(sed -nE 's@^[[:space:]]*version "([0-9]+\.[0-9]+\.[0-9]+)"$@v\1@p' Casks/quorum-companion.rb | head -n 1)
+          [ -n "$pinned" ] || { echo "Could not read quorum-companion cask version" >&2; exit 1; }
+          latest=$(gh release view --repo hivecommons/quorum-companion --json tagName --jq .tagName)
+          [ -n "$latest" ] || { echo "Could not read quorum-companion upstream release" >&2; exit 1; }
+          title="quorum-companion cask behind upstream"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$pinned" != "$latest" ]; then
+            body="Casks/quorum-companion.rb pins ${pinned}; the latest [upstream release](https://github.com/hivecommons/quorum-companion/releases/tag/${latest}) is ${latest}. Bump \`version\` and \`sha256\` together; see the [bump checklist](https://github.com/${GH_REPO}/blob/main/Formula/README.md#bumping-the-quorum-companion-cask). Run: ${RUN_URL}"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "$title" --body "$body"
+            fi
+          elif [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Scheduled check found quorum-companion at ${pinned}, matching upstream: ${RUN_URL}"
+          fi
+
+  notify-failure:
+    needs: [quorum-companion, check-upstream]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue on failure, close it on success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.quorum-companion.result }}
+          UPSTREAM_RESULT: ${{ needs.check-upstream.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="quorum-companion cask failing"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$RESULT" = failure ] || [ "$UPSTREAM_RESULT" = failure ]; then
+            body="The \`${GITHUB_WORKFLOW}\` run failed (quorum-companion: ${RESULT}, check-upstream: ${UPSTREAM_RESULT}): ${RUN_URL}"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "$title" \
+                --body "$body"$'\n\n'"Check the failed job. A fetch or checksum failure means the pinned upstream asset changed or disappeared; check the hivecommons/quorum-companion release, then see the quorum-companion section of runbooks/rollback.md. This issue closes automatically when a later scheduled run succeeds."
+            fi
+          elif [ "$RESULT" = success ] && [ "$UPSTREAM_RESULT" = success ] && [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Scheduled run succeeded: ${RUN_URL}"
+          fi
