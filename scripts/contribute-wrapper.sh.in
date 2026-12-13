@@ -440,6 +440,11 @@
           if [[ "$host_os" == linux* ]]; then apptainer_run "$@"; fi
           if command -v docker >/dev/null 2>&1; then docker_like_run docker "$@"; fi
           if command -v podman >/dev/null 2>&1; then docker_like_run podman "$@"; fi
+          # lima_run's own error names only Lima, the last of the three
+          # fallbacks, so say first that docker and podman were looked for too.
+          if ! command -v limactl >/dev/null 2>&1; then
+            echo "@BINARY@: no container runtime found on PATH: looked for docker, podman and limactl. Install Docker or Podman, or Lima with an apptainer VM; --wrapper-print-runtime shows what is selected." >&2
+          fi
           lima_run "$@"
           ;;
         apptainer) apptainer_run "$@" ;;

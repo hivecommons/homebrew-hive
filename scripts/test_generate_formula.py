@@ -1495,6 +1495,19 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("limactl not found", proc.stderr)
         self.assertFalse(self.stub_out.exists(), "apptainer must not run natively on macOS")
 
+    def test_auto_on_macos_with_no_runtime_names_every_engine_it_looked_for(self):
+        self.pretend_macos()
+        proc = self.run_wrapper()
+        self.assertEqual(proc.returncode, 127)
+        self.assertIn("looked for docker, podman and limactl", proc.stderr)
+        self.assertIn("limactl not found", proc.stderr)
+
+    def test_explicit_lima_without_limactl_does_not_claim_a_runtime_search(self):
+        self.pretend_macos()
+        proc = self.run_wrapper(env={"HIVE_CONTRIBUTE_RUNTIME": "lima"})
+        self.assertEqual(proc.returncode, 127)
+        self.assertNotIn("looked for docker", proc.stderr)
+
     def test_print_runtime_on_macos_orders_docker_podman_lima_none(self):
         self.pretend_macos()
         self.add_stub("apptainer")
