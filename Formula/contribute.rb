@@ -5,9 +5,9 @@
 class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
-  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-58e771589426/hive-contributor-amd64.sif.sha256"
-  version "20261213.063718.58e771589426"
-  sha256 "b2619685f324240255d3abcf09030a7e5e5b8a5ee3c2d88e13f7573e352bba71"
+  url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-edacb533c149/hive-contributor-amd64.sif.sha256"
+  version "20261213.111609.edacb533c149"
+  sha256 "f3517fac40f07e0fa1eaf20d371309a58e8b3e73de9a344667144f6d9deb2548"
   license "Apache-2.0"
 
   on_linux do
@@ -15,12 +15,12 @@ class Contribute < Formula
 
     resource "sif" do
       on_arm do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-58e771589426/hive-contributor-arm64.sif"
-        sha256 "c0dd84d41e77708f8789d8478b43429705e98011db3ec0db3e266388d84646d8"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-edacb533c149/hive-contributor-arm64.sif"
+        sha256 "42f9d62ab339b0e0e5888fa5de334c1d0db4a6543a05df77ee66ba280c2ce80c"
       end
       on_intel do
-        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-58e771589426/hive-contributor-amd64.sif"
-        sha256 "a29b607ec509d8435b8363115b9f85941b45b1706741bcd6d3e1be1325583649"
+        url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-edacb533c149/hive-contributor-amd64.sif"
+        sha256 "226fca073535c6f8d93afab3937f8b3476d2f10eb5029ad587bcbf0174d6df73"
       end
     end
   end
@@ -33,10 +33,10 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261213.063718.58e771589426"
+      WRAPPER_VERSION="20261213.111609.edacb533c149"
       CHANNEL="stable"
-      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:58e771589426edc53f65c9313f251587a3d5571ca64ce59964e336253e98af3d"
-      IMAGE_DIGEST="sha256:58e771589426edc53f65c9313f251587a3d5571ca64ce59964e336253e98af3d"
+      IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:edacb533c1497f5eb1909ddcaabde7bbd08e0eb1c0843984a19b96783592ee68"
+      IMAGE_DIGEST="sha256:edacb533c1497f5eb1909ddcaabde7bbd08e0eb1c0843984a19b96783592ee68"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
@@ -472,6 +472,11 @@ class Contribute < Formula
           if [[ "$host_os" == linux* ]]; then apptainer_run "$@"; fi
           if command -v docker >/dev/null 2>&1; then docker_like_run docker "$@"; fi
           if command -v podman >/dev/null 2>&1; then docker_like_run podman "$@"; fi
+          # lima_run's own error names only Lima, the last of the three
+          # fallbacks, so say first that docker and podman were looked for too.
+          if ! command -v limactl >/dev/null 2>&1; then
+            echo "hive-contribute: no container runtime found on PATH: looked for docker, podman and limactl. Install Docker or Podman, or Lima with an apptainer VM; --wrapper-print-runtime shows what is selected." >&2
+          fi
           lima_run "$@"
           ;;
         apptainer) apptainer_run "$@" ;;
@@ -491,7 +496,7 @@ class Contribute < Formula
   def caveats
     <<~EOS
       This formula tracks the stable channel resolved at generation time:
-        ghcr.io/hivecommons/hive-contributor@sha256:58e771589426edc53f65c9313f251587a3d5571ca64ce59964e336253e98af3d
+        ghcr.io/hivecommons/hive-contributor@sha256:edacb533c1497f5eb1909ddcaabde7bbd08e0eb1c0843984a19b96783592ee68
 
       Linux uses Apptainer natively. Homebrew's apptainer formula is Linux-only;
       on macOS the wrapper uses Docker or Podman when present, or a Lima VM when
@@ -521,7 +526,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261213.063718.58e771589426",
+      "hive-contribute 20261213.111609.edacb533c149",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
