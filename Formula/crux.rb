@@ -12,23 +12,23 @@ class Crux < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/hivecommons/crux/releases/download/v0.4.0/crux_0.4.0_darwin_arm64.tar.gz"
-      sha256 "bd993e96925fea9af154b3ac6542ccf50d284d353463f6fc5299a46d09f5dce6"
+      url "https://github.com/hivecommons/crux/releases/download/v0.5.0/crux_0.5.0_darwin_arm64.tar.gz"
+      sha256 "66012f4c5a2e57545883184b1b543e2246dd23bd0c8703289cdcd80af7d2aba9"
     end
     on_intel do
-      url "https://github.com/hivecommons/crux/releases/download/v0.4.0/crux_0.4.0_darwin_amd64.tar.gz"
-      sha256 "bd0bfdbc7c07c6bf7a6dee259e3ebc9a20c2cabd640e7a01f04ac466f0128a9b"
+      url "https://github.com/hivecommons/crux/releases/download/v0.5.0/crux_0.5.0_darwin_amd64.tar.gz"
+      sha256 "09b0408fa349b72707d863cc3b6dc819816308a9d905b46541035b8301b32c96"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/hivecommons/crux/releases/download/v0.4.0/crux_0.4.0_linux_arm64.tar.gz"
-      sha256 "72891231317a88017c6150a8c1f0460519527f616fe20aaed0e43635c28dec66"
+      url "https://github.com/hivecommons/crux/releases/download/v0.5.0/crux_0.5.0_linux_arm64.tar.gz"
+      sha256 "e8f518829578d005b7d558730009a591b781615b2e859b905045e68e753fe996"
     end
     on_intel do
-      url "https://github.com/hivecommons/crux/releases/download/v0.4.0/crux_0.4.0_linux_amd64.tar.gz"
-      sha256 "45f5de136f92053a0245cc723e15c80fb324060c48e79589e30a8859ee2e3eb0"
+      url "https://github.com/hivecommons/crux/releases/download/v0.5.0/crux_0.5.0_linux_amd64.tar.gz"
+      sha256 "303db0f2e36fd9b47a76441da6f95908740fd732f68d38bb42ba3b6d85f09f59"
     end
   end
 
@@ -38,9 +38,9 @@ class Crux < Formula
 
   def caveats
     <<~EOS
-      The code behind this binary lives in hivecommons/hive (src/crux);
-      hivecommons/crux is a synced, module-path-rewritten copy. File issues
-      and pull requests in hivecommons/hive.
+      crux is developed in hivecommons/crux, the source of truth
+      since crux#192 (the hive-side mirror was retired in hivecommons/hive#23890).
+      File issues and pull requests in hivecommons/crux.
 
         crux serve --socket /tmp/crux.sock
         crux --server /tmp/crux.sock ps
