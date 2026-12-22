@@ -7,7 +7,9 @@ covered at the bottom of this file.
 convert.yml, crux.yml, hotshot.yml and quorum-companion.yml each end in a notify-failure job that
 keeps exactly one issue open while scheduled runs are red and closes it when
 a later scheduled run is green; convert-freshness.yml does the same for the
-convert.yml schedule itself going quiet. Each step is a hand-copied shell
+convert.yml schedule itself going quiet and for the weekly drift workflows
+(crux.yml, hotshot.yml, quorum-companion.yml), whose schedules can be silently
+disabled the same way. Each step is a hand-copied shell
 block with the same five-way decision (create / comment / close / leave
 alone / leave alone), and a copy that drifts fails silently: nobody is
 watching a scheduled run's log. These tests pull each step's exact shell out
@@ -53,7 +55,12 @@ case "${1:-} ${2:-}" in
     while [[ $# -gt 0 ]]; do
       case "$1" in
         --jq) filter="$2"; shift 2 ;;
-        --search|--state|--json|--workflow|--event|--limit) shift 2 ;;
+        --workflow)
+          # A per-workflow fixture lets one workflow be stale while the others
+          # are fresh; runs.json stays the shared fallback.
+          [[ -e "$GH_STUB_DIR/runs-$2.json" ]] && fixture="runs-$2.json"
+          shift 2 ;;
+        --search|--state|--json|--event|--limit) shift 2 ;;
         *) echo "stub gh: unexpected list flag: $1" >&2; exit 97 ;;
       esac
     done
@@ -341,13 +348,31 @@ class ConvertNotifyFailureTests(NotifyFailureBase):
         self.assert_only_write("issue close")
 
 
-class ConvertFreshnessTests(TrackingIssueContract):
+class FreshnessBase(TrackingIssueStepBase):
+    """convert-freshness.yml checks one workflow per call; fixtures are per workflow."""
+
     workflow = "convert-freshness.yml"
     step = FRESHNESS_STEP
+
+    def latest_run(self, age: timedelta, workflow: str = "convert.yml") -> None:
+        self.fixture(f"runs-{workflow}.json", [{"createdAt": iso(age), "conclusion": "success"}])
+
+    def fresh_elsewhere(self, exclude: str) -> None:
+        """Every other checked workflow has a run fresh enough to stay silent."""
+        for other in CHECKED_WORKFLOWS:
+            if other != exclude:
+                self.latest_run(timedelta(hours=1), workflow=other)
+
+
+CHECKED_WORKFLOWS = ("convert.yml", "crux.yml", "hotshot.yml", "quorum-companion.yml")
+
+
+class ConvertFreshnessTests(FreshnessBase, TrackingIssueContract):
     title = "Convert pipeline stale"
 
-    def latest_run(self, age: timedelta) -> None:
-        self.fixture("runs.json", [{"createdAt": iso(age), "conclusion": "success"}])
+    def setUp(self):
+        super().setUp()
+        self.fresh_elsewhere(exclude="convert.yml")
 
     def failing(self, event: str = "schedule") -> None:
         self.latest_run(timedelta(hours=13))
@@ -368,7 +393,7 @@ class ConvertFreshnessTests(TrackingIssueContract):
 
     def test_no_scheduled_run_at_all_is_stale(self):
         """A schedule GitHub silently disabled leaves no run to be old."""
-        self.fixture("runs.json", [])
+        self.fixture("runs-convert.yml.json", [])
         self.run_step()
         call = self.assert_only_write("issue create")
         self.assertIn("No scheduled", call.flag("--body"))
@@ -384,6 +409,70 @@ class ConvertFreshnessTests(TrackingIssueContract):
         self.existing_issue(31)
         self.succeeding(event="workflow_dispatch")
         self.assert_only_write("issue close")
+
+
+class WeeklyFreshnessBase(FreshnessBase, TrackingIssueContract):
+    """The weekly drift workflows get the same treatment, on a weekly threshold."""
+
+    workflow_file = ""
+
+    def setUp(self):
+        super().setUp()
+        if not self.workflow_file:
+            self.skipTest("abstract base")
+        self.fresh_elsewhere(exclude=self.workflow_file)
+
+    def failing(self, event: str = "schedule") -> None:
+        self.latest_run(timedelta(days=15), workflow=self.workflow_file)
+        self.run_step(event)
+
+    def succeeding(self, event: str = "schedule") -> None:
+        self.latest_run(timedelta(hours=1), workflow=self.workflow_file)
+        self.run_step(event)
+
+    def test_max_age_is_twice_the_weekly_schedule_period(self):
+        self.assertEqual(step_literal_env(self.workflow, self.step)["WEEKLY_MAX_AGE_SECONDS"], "1209600")
+
+    def test_run_just_inside_the_window_is_fresh(self):
+        self.existing_issue(31)
+        self.latest_run(timedelta(days=13, hours=23), workflow=self.workflow_file)
+        self.run_step()
+        self.assert_only_write("issue close")
+
+    def test_no_scheduled_run_at_all_is_stale(self):
+        """A schedule GitHub silently disabled leaves no run to be old."""
+        self.fixture(f"runs-{self.workflow_file}.json", [])
+        self.run_step()
+        call = self.assert_only_write("issue create")
+        self.assertIn("No scheduled", call.flag("--body"))
+        self.assertIn(self.workflow_file, call.flag("--body"))
+
+    def test_stale_body_names_the_workflow_and_the_threshold(self):
+        self.failing()
+        body = self.assert_only_write("issue create").flag("--body")
+        self.assertIn("14 days", body)
+        self.assertIn(self.workflow_file, body)
+        self.assertIn(RUN_URL, body)
+
+    def test_stale_body_points_at_the_automated_detection_runbook(self):
+        self.failing()
+        body = self.assert_only_write("issue create").flag("--body")
+        self.assertIn("runbooks/convert-stalled.md#automated-detection", body)
+
+
+class CruxFreshnessTests(WeeklyFreshnessBase):
+    workflow_file = "crux.yml"
+    title = "crux formula stale"
+
+
+class HotshotFreshnessTests(WeeklyFreshnessBase):
+    workflow_file = "hotshot.yml"
+    title = "hotshot formula stale"
+
+
+class QuorumCompanionFreshnessTests(WeeklyFreshnessBase):
+    workflow_file = "quorum-companion.yml"
+    title = "quorum-companion cask stale"
 
 
 class CheckUpstreamBase(TrackingIssueStepBase):
@@ -498,7 +587,7 @@ class QuorumCompanionCheckUpstreamTests(CheckUpstreamBase):
         path.write_text(f'cask "quorum-companion" do\n{stanza}end\n')
 
 
-del TrackingIssueStepBase, TrackingIssueContract, NotifyFailureBase, UpstreamNotifyFailureBase, CheckUpstreamBase
+del TrackingIssueStepBase, TrackingIssueContract, NotifyFailureBase, UpstreamNotifyFailureBase, CheckUpstreamBase, FreshnessBase, WeeklyFreshnessBase
 
 
 if __name__ == "__main__":

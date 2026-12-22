@@ -175,6 +175,17 @@ hours (twice its 6-hour period). If not, it opens or updates an issue titled
 `Convert pipeline stale`, and closes it at the next daily check that finds a
 fresh scheduled run (so up to ~24 hours after recovery).
 
+The same workflow also checks the weekly drift workflows — `crux.yml`,
+`hotshot.yml` and `quorum-companion.yml` — whose `notify-failure` jobs only
+fire when a run actually executes, so a schedule GitHub silently disabled
+would otherwise make the drift signal disappear without an issue (#501). When
+a scheduled run of one of them has not started within 14 days (twice the
+weekly period), it opens or updates an issue titled `crux formula stale`,
+`hotshot formula stale` or `quorum-companion cask stale`, and closes it at the
+next daily check that finds a fresh scheduled run. The remedy is the same as
+below: re-enable the schedule in the Actions tab, or any push or manual
+dispatch of that workflow resets the 60-day timer.
+
 Limitation: the freshness workflow is itself schedule-triggered, so GitHub's
 60-day inactivity disable turns it off together with `convert.yml` and no
 issue is filed in that case. It does catch dropped or delayed runs, a manual

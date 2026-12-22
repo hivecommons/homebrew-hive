@@ -3,7 +3,10 @@ name: convert freshness
 # convert.yml runs every 6 hours; GitHub silently disables schedules on idle
 # repos and can drop runs, so nothing notices when they stop. This daily check
 # files a tracking issue when the newest scheduled convert.yml run is older
-# than twice that period.
+# than twice that period. It does the same for the weekly drift workflows
+# (crux.yml, hotshot.yml, quorum-companion.yml), whose notify-failure jobs
+# only fire when a run actually executes, so a disabled schedule would
+# otherwise make the drift signal disappear silently (#501).
 on:
   schedule:
     - cron: "43 7 * * *"
@@ -24,31 +27,45 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           MAX_AGE_SECONDS: "43200"
+          WEEKLY_MAX_AGE_SECONDS: "1209600"
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          title="Convert pipeline stale"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
-          latest=$(gh run list --workflow convert.yml --event schedule --limit 1 \
-            --json createdAt,conclusion --jq '.[0].createdAt // empty')
-          age=-1
-          if [ -n "$latest" ]; then
-            age=$(( $(date +%s) - $(date -d "$latest" +%s) ))
-          fi
-          if [ "$age" -lt 0 ] || [ "$age" -gt "$MAX_AGE_SECONDS" ]; then
+          # One staleness check per scheduled workflow: <workflow> <tracking-issue title> <max age in seconds> <runbook>
+          check_workflow() {
+            local workflow="$1" title="$2" max_age="$3" runbook="$4"
+            local existing latest age threshold detail body
+            existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+              --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+            latest=$(gh run list --workflow "$workflow" --event schedule --limit 1 \
+              --json createdAt,conclusion --jq '.[0].createdAt // empty')
+            age=-1
             if [ -n "$latest" ]; then
-              detail="The newest scheduled \`convert.yml\` run started at ${latest}, more than $(( MAX_AGE_SECONDS / 3600 )) hours ago."
-            else
-              detail="No scheduled \`convert.yml\` run was found."
+              age=$(( $(date +%s) - $(date -d "$latest" +%s) ))
             fi
-            body="${detail} Checked by ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"See runbooks/convert-stalled.md. This issue closes automatically when this check finds a fresh scheduled run."
+            if [ "$age" -lt 0 ] || [ "$age" -gt "$max_age" ]; then
+              if [ -n "$latest" ]; then
+                if [ "$max_age" -ge 172800 ]; then
+                  threshold="$(( max_age / 86400 )) days"
+                else
+                  threshold="$(( max_age / 3600 )) hours"
+                fi
+                detail="The newest scheduled \`$workflow\` run started at ${latest}, more than ${threshold} ago."
+              else
+                detail="No scheduled \`$workflow\` run was found."
+              fi
+              body="${detail} Checked by ${RUN_URL}"
+              if [ -n "$existing" ]; then
+                gh issue comment "$existing" --body "$body"
+              else
+                gh issue create --title "$title" \
+                  --body "$body"$'\n\n'"See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run."
+              fi
+            elif [ -n "$existing" ]; then
+              gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}"
             fi
-          elif [ -n "$existing" ]; then
-            gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}"
-          fi
+          }
+          check_workflow convert.yml "Convert pipeline stale" "$MAX_AGE_SECONDS" runbooks/convert-stalled.md
+          check_workflow crux.yml "crux formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"
+          check_workflow hotshot.yml "hotshot formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"
+          check_workflow quorum-companion.yml "quorum-companion cask stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"
