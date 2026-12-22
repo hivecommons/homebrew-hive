@@ -417,7 +417,7 @@ jobs:
 
   notify-failure:
     needs: [resolve, build, publish]
-    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'repository_dispatch')
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:

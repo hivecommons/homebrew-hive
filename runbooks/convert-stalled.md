@@ -16,7 +16,8 @@ producer of formula updates.
 
 - The latest `Convert Hive contributor image` run on `main` is red, or the
   latest scheduled run is older than ~12 hours (cron is `17 */6 * * *`).
-- A scheduled failure opens a `Convert pipeline failing` issue.
+- A scheduled or promotion-triggered (`repository_dispatch`) failure opens a
+  `Convert pipeline failing` issue.
 - The daily `convert freshness` workflow opens a `Convert pipeline stale`
   issue when no scheduled run started in the last ~12 hours (see
   [Automated detection](#automated-detection)).

@@ -322,6 +322,23 @@ class ConvertNotifyFailureTests(NotifyFailureBase):
     success_value = "success success success"
     failure_value = "success failure skipped"
 
+    def test_notify_failure_job_gates_repository_dispatch_runs_in(self):
+        """Upstream promotions run via repository_dispatch; the job `if:` must not exclude them (#503)."""
+        text = (WORKFLOWS / self.workflow).read_text()
+        job = re.search(r"(?ms)^  notify-failure:\n(.*?)(?=^  \S|\Z)", text).group(1)
+        self.assertIn("github.event_name == 'repository_dispatch'", job)
+
+    def test_repository_dispatch_failure_still_reports(self):
+        """A failed promotion-triggered run must not wait for the next cron to be noticed."""
+        self.failing(event="repository_dispatch")
+        self.assert_only_write("issue create")
+
+    def test_repository_dispatch_success_never_closes_the_issue(self):
+        """A green promotion-triggered run is not evidence the schedule recovered."""
+        self.existing_issue(31)
+        self.succeeding(event="repository_dispatch")
+        self.assert_no_write()
+
     def test_skipped_or_cancelled_result_writes_nothing(self):
         self.existing_issue(31)
         self.run_step("schedule", RESULTS="success cancelled skipped")
