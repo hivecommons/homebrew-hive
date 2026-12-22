@@ -66,8 +66,8 @@ To bump `crux` to a new upstream tag `vX.Y.Z`:
 ## Bumping the `quorum-companion` cask
 
 `.github/workflows/quorum-companion.yml` checks weekly that the pinned archive
-still downloads and matches its `sha256`, and opens a
-`quorum-companion cask behind upstream` issue when a newer release exists. For a new upstream tag `vX.Y.Z`:
+still downloads, matches its `sha256`, and installs as a working app bundle,
+and opens a `quorum-companion cask behind upstream` issue when a newer release exists. For a new upstream tag `vX.Y.Z`:
 
 1. Confirm the tag and GitHub Release exist at hivecommons/quorum-companion and
    carry `QuorumCompanion-X.Y.Z-macos-arm64.zip`.
@@ -80,4 +80,7 @@ still downloads and matches its `sha256`, and opens a
    `brew audit --cask --strict` and
    `brew fetch --cask hivecommons/hive/quorum-companion` on a macOS runner.
    `brew fetch` downloads the archive and fails if it is missing or does not
-   match the pinned `sha256`.
+   match the pinned `sha256`. The job then installs the cask and runs
+   `scripts/validate-quorum-companion-bundle.sh` on the installed app
+   bundle, so a broken or repacked archive fails the PR even when its
+   checksum matches (#502).

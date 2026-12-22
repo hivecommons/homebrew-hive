@@ -182,14 +182,16 @@ until upgraded.
 
 1. Detect: the `cask` job in `Tap CI` fails on a PR or on `main`. It runs on
    a macOS runner and does `brew style`, `brew audit --cask --strict` and
-   `brew fetch --cask hivecommons/hive/quorum-companion`. The fetch downloads
+   `brew fetch --cask hivecommons/hive/quorum-companion`, then installs the
+   cask and validates the installed bundle with
+   `scripts/validate-quorum-companion-bundle.sh`. The fetch downloads
    the archive and verifies the pinned `sha256`, so a wrong checksum or a
-   missing upstream asset fails the job. An upstream asset deleted or
-   replaced after merge is caught by the weekly `quorum-companion cask`
-   workflow, which runs the same `brew fetch` and opens a
-   `quorum-companion cask failing` issue until a later scheduled run is green.
-   Even a good checksum checks the download, not the app: a broken bundle
-   that matches its `sha256` is only found by launching it.
+   missing upstream asset fails the job; the install and validation catch a
+   broken or repacked bundle that still matches its `sha256` (#502). An
+   upstream asset deleted or replaced after merge is caught by the weekly
+   `quorum-companion cask` workflow, which runs the same fetch, install and
+   validation and opens a `quorum-companion cask failing` issue until a
+   later scheduled run is green.
 2. Revert the bump commit and open a PR against `main`:
 
    ```sh

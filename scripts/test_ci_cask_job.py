@@ -14,7 +14,9 @@ ROOT = Path(__file__).resolve().parent.parent
 def cask_script():
     text = (ROOT / '.github' / 'workflows' / 'ci.yml').read_text()
     job = re.search(r'(?ms)^  cask:\n(.*?)(?=^  \S|\Z)', text).group(1)
-    script = re.search(r'(?ms)^        run: \|\n((?:^          .*\n|^\s*\n)+)', job).group(1)
+    # [^\n]* not .* : with re.S a greedy .* would run past the step's last
+    # line and swallow every later `run: |` step in the job (#502).
+    script = re.search(r'(?m)^        run: \|\n((?:^          [^\n]*\n|^[ \t]*\n)+)', job).group(1)
     return textwrap.dedent(script)
 
 

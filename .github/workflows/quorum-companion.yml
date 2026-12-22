@@ -3,9 +3,9 @@ name: quorum-companion cask
 # Casks/quorum-companion.rb is hand-maintained and pins a prebuilt macOS
 # archive by sha256. Tap CI fetches it only when a PR or push runs, so an
 # upstream asset deleted or replaced after merge, or a newer upstream release,
-# went unnoticed. This job fetches the cask weekly (and whenever it, or this
-# job, changes) and keeps one tracking issue open per signal, like crux.yml
-# and hotshot.yml.
+# went unnoticed. This job fetches, installs and validates the cask weekly
+# (and whenever it, or this job, changes) and keeps one tracking issue open
+# per signal, like crux.yml and hotshot.yml.
 on:
   pull_request:
     paths:
@@ -48,6 +48,14 @@ jobs:
           brew audit --cask --strict hivecommons/hive/quorum-companion
           # Downloads the archive and fails if it no longer matches the pinned sha256.
           brew fetch --cask --force hivecommons/hive/quorum-companion
+
+      - name: Install and validate the app bundle
+        run: |
+          set -euo pipefail
+          # The fetch above proves the archive matches the pinned sha256; this
+          # step proves it unpacks into a usable app bundle (#502).
+          brew install --cask hivecommons/hive/quorum-companion
+          ./scripts/validate-quorum-companion-bundle.sh "/Applications/Quorum Companion.app"
 
   check-upstream:
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch'

@@ -78,6 +78,15 @@ jobs:
             brew fetch --cask "hivecommons/hive/${cask_name}"
           done
 
+      - name: Install and validate the app bundle
+        if: ${{ hashFiles('Casks/quorum-companion.rb') != '' }}
+        run: |
+          set -euo pipefail
+          # The audit and fetch above prove the archive matches the pinned
+          # sha256; this step proves it unpacks into a usable app (#502).
+          brew install --cask hivecommons/hive/quorum-companion
+          ./scripts/validate-quorum-companion-bundle.sh "/Applications/Quorum Companion.app"
+
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
