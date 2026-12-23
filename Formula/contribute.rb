@@ -6,7 +6,7 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261222.130548.4f309608494f"
+  version "20261223.144321.4f309608494f"
   sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
   license "Apache-2.0"
 
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261222.130548.4f309608494f"
+      WRAPPER_VERSION="20261223.144321.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       IMAGE_DIGEST="sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
@@ -526,7 +526,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261222.130548.4f309608494f",
+      "hive-contribute 20261223.144321.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
