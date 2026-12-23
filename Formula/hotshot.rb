@@ -6,8 +6,8 @@
 class Hotshot < Formula
   desc "Screenshot-to-path menu-bar helper for AI coding terminals"
   homepage "https://github.com/hivecommons/hotshot"
-  url "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.1.tar.gz"
-  sha256 "d36d56b60768ab950fb1210bb88830b4cb4d47a61805a04b5e4c577e090f2242"
+  url "https://github.com/hivecommons/hotshot/archive/refs/tags/v0.2.2.tar.gz"
+  sha256 "68224cd9ba3ed8f619a5ec0210b2d2df386573af0b2ad5ad37ab882699d7b771"
   license "Apache-2.0"
 
   depends_on xcode: ["15.0", :build]

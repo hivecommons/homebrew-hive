@@ -225,10 +225,22 @@ jobs:
               exit 1
             fi
             # A rebuilt SIF never matches the old checksum. On a push run, keep
-            # assets the checked-out formula already pins and regenerate the
-            # formula from their checksums, so installs keep working until the
-            # generated PR merges (force=true by hand still replaces them).
-            if [ "$GITHUB_EVENT_NAME" = push ] && grep -qsF "/releases/download/${TAG}/" "Formula/${FORMULA}.rb"; then
+            # assets a formula already pins and regenerate the formula from
+            # their checksums, so installs keep working until the generated PR
+            # merges (force=true by hand still replaces them). The checkout can
+            # predate a generated PR that pins the tag and merges while this
+            # run builds (#510), so a tag any generated PR carried counts too.
+            served=false
+            if [ "$GITHUB_EVENT_NAME" = push ]; then
+              if grep -qsF "/releases/download/${TAG}/" "Formula/${FORMULA}.rb"; then
+                served=true
+              else
+                carried=$(gh pr list --head "generated/${FORMULA}" --state all --limit 100 \
+                  --json title --jq '[.[] | select(.title | endswith(" " + env.TAG))] | length')
+                [ "$carried" -gt 0 ] && served=true
+              fi
+            fi
+            if [ "$served" = true ]; then
               gh release download "$TAG" --pattern '*.sha256' --dir dist --clobber
             else
               gh release upload "$TAG" dist/*.sif dist/*.sha256 --clobber

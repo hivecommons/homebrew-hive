@@ -234,8 +234,9 @@ that change the generator inputs (`scripts/generate-formula.py`,
 `scripts/contribute-wrapper.sh.in`, or the workflow itself), so formula changes
 are regenerated without waiting for the cron. Push runs behave like `force`:
 they rebuild and regenerate even when the release exists, but keep the assets of
-a release the formula on `main` already pins (replacing them would break its
-checksums). It:
+a release the checked-out formula pins or that any `generated/<formula>` PR (open
+or merged) carried (replacing them would break the pinned checksums; the run's
+checkout can predate a generated PR that pins the tag, #510). It:
 
 1. resolves `ghcr.io/hivecommons/hive-contributor:<channel>` to an immutable
    digest;

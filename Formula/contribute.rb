@@ -6,8 +6,8 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261222.123041.4f309608494f"
-  sha256 "9e15cafd12546cf020b1202ab82090201a5bbd91a3a0bfc012fff82fcda58e57"
+  version "20261223.144321.4f309608494f"
+  sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
   license "Apache-2.0"
 
   on_linux do
@@ -16,11 +16,11 @@ class Contribute < Formula
     resource "sif" do
       on_arm do
         url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-arm64.sif"
-        sha256 "4915ad6e0ea1969de77718bb74f40f6d1a9968721d39c6688800675bea9c1a25"
+        sha256 "bd959231437be21ff888b283e397799a14dda873d2faed264b0f27c511ce4e14"
       end
       on_intel do
         url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif"
-        sha256 "c330e2d6f4388599e23653936cec15788fabecddf5108ed173b07b05509620d8"
+        sha256 "819411d76886b7b43aa732d09575ec6d97fcf5af02b5b552b23d036ab455b304"
       end
     end
   end
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261222.123041.4f309608494f"
+      WRAPPER_VERSION="20261223.144321.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       IMAGE_DIGEST="sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
@@ -526,7 +526,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261222.123041.4f309608494f",
+      "hive-contribute 20261223.144321.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
