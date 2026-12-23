@@ -70,19 +70,26 @@ gh workflow run convert.yml --repo hivecommons/homebrew-hive \
   -f channel=stable -f force=true
 ```
 
-A manual `force=true` run replaces the release's SIF assets even when the
-formula on `main` already pins them, and a rebuilt SIF never matches the old
-checksum. Check first (use `Formula/contribute-candidate.rb` and the
-`contribute-candidate-<digest12>` tag for the candidate channel):
+A manual `force=true` run replaces the release's SIF assets even when a
+formula or generated PR already pins them, and a rebuilt SIF never matches the
+old checksum. Check everywhere a push run would keep the assets (use
+`Formula/contribute-candidate.rb`, the `generated/contribute-candidate` branch
+and the `contribute-candidate-<digest12>` tag for the candidate channel):
 
 ```sh
 git fetch origin main
 git show origin/main:Formula/contribute.rb | grep -F "/releases/download/contribute-<digest12>/"
+gh pr list --repo hivecommons/homebrew-hive --head generated/contribute \
+  --state all --limit 100 --json title \
+  --jq '[.[] | select(.title | endswith(" contribute-<digest12>"))] | length'
 ```
 
-A match means new installs of that formula fail checksum verification from the
-moment the assets are replaced until the generated PR merges, so have a
-maintainer ready to merge it. If the run fails after "Publish release assets",
+A match from the first command, or a count above zero from the second, means
+the assets are already served: new installs of that formula fail checksum
+verification from the moment the assets are replaced until the generated PR
+merges, so have a maintainer ready to merge it. The `gh pr list` filter is the
+one the workflow's publish step uses, so it also catches a generated PR that
+carries the tag while `main` does not pin it yet (#510). If the run fails after "Publish release assets",
 run it again with `force=true` until it opens that PR.
 
 Do not use `force=true` while upstream `stable` points at a known-bad digest;
