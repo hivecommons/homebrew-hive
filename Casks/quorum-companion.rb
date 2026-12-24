@@ -1,6 +1,6 @@
 cask "quorum-companion" do
-  version "0.2.0"
-  sha256 "1dc23bee85d8918c4f3ea5b9ac9cd17d4e04e6fe63d7e3026382bfa52592824b"
+  version "0.3.0"
+  sha256 "fcc82029f5085a2aefa6a74561ac2766a6baadce773a9fc053164f5afbfd3e50"
 
   url "https://github.com/hivecommons/quorum-companion/releases/download/v#{version}/QuorumCompanion-#{version}-macos-arm64.zip"
   name "Quorum Companion"
