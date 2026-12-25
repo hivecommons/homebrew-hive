@@ -168,8 +168,15 @@ The wrapper forwards the inputs the contributor relay needs:
   helper and needs `HIVE_CONTRIBUTE_MOUNT_SSH=1`.
 - Backend credentials/config: Claude, Copilot, Codex, Goose, Muse, Bob, OMP, Pi,
   Kilo, Gemini/Google, OpenAI, Anthropic, Azure, AWS, LiteLLM, Ollama, Groq, and
-  xAI environment variables matching the wrapper allow-list, plus the common
-  credential directories under `$HOME`.
+  xAI environment variables matching the wrapper allow-list, plus these paths
+  when present: `~/.claude`, `~/.claude.json`, `~/.copilot`, `$CODEX_HOME`
+  (default `~/.codex`), `~/.config/goose`, `~/.config/muse` and `~/.bob`. No
+  other backend directory is mounted, so host sign-ins kept by Pi, OMP, Kilo or
+  Gemini/Antigravity are not carried into the container; only the variables
+  above reach it. In a
+  [hivecommons/hive](https://github.com/hivecommons/hive) checkout,
+  `just contribute-hive pi` and `just contribute-hive omp` stage the sign-in for
+  the selected provider.
 - Workspace: `${HIVE_WORKSPACE_DIR:-$PWD}` is bound read-write to
   `/home/dev/workspace` and exported as `HIVE_WORKSPACE_DIR` inside the
   container. Because that bind would carry every credential directory under
