@@ -9,7 +9,10 @@ keeps exactly one issue open while scheduled runs are red and closes it when
 a later scheduled run is green; convert-freshness.yml does the same for the
 convert.yml schedule itself going quiet and for the weekly drift workflows
 (crux.yml, hotshot.yml, quorum-companion.yml), whose schedules can be silently
-disabled the same way. Each step is a hand-copied shell
+disabled the same way. For convert.yml the freshness check also requires a
+recent successful scheduled run, because a job that hits its timeout-minutes
+is cancelled rather than failed and notify-failure then writes nothing while
+every run times out (#523). Each step is a hand-copied shell
 block with the same five-way decision (create / comment / close / leave
 alone / leave alone), and a copy that drifts fails silently: nobody is
 watching a scheduled run's log. These tests pull each step's exact shell out
@@ -59,6 +62,13 @@ case "${1:-} ${2:-}" in
           # A per-workflow fixture lets one workflow be stale while the others
           # are fresh; runs.json stays the shared fallback.
           [[ -e "$GH_STUB_DIR/runs-$2.json" ]] && fixture="runs-$2.json"
+          shift 2 ;;
+        --status)
+          # A --status success query reads its own fixture (with the workflow
+          # one as the fallback), so a workflow can be fresh by started-at
+          # while its last success is old. Relies on --workflow coming first,
+          # the way the workflow writes the command.
+          [[ -e "$GH_STUB_DIR/${fixture%.json}-success.json" ]] && fixture="${fixture%.json}-success.json"
           shift 2 ;;
         --search|--state|--json|--event|--limit) shift 2 ;;
         *) echo "stub gh: unexpected list flag: $1" >&2; exit 97 ;;
@@ -371,8 +381,12 @@ class FreshnessBase(TrackingIssueStepBase):
     workflow = "convert-freshness.yml"
     step = FRESHNESS_STEP
 
-    def latest_run(self, age: timedelta, workflow: str = "convert.yml") -> None:
-        self.fixture(f"runs-{workflow}.json", [{"createdAt": iso(age), "conclusion": "success"}])
+    def latest_run(self, age: timedelta, workflow: str = "convert.yml", conclusion: str = "success") -> None:
+        self.fixture(f"runs-{workflow}.json", [{"createdAt": iso(age), "conclusion": conclusion}])
+
+    def latest_success(self, age: timedelta, workflow: str = "convert.yml") -> None:
+        """The newest scheduled run with --status success; only convert.yml is queried that way."""
+        self.fixture(f"runs-{workflow}-success.json", [{"createdAt": iso(age), "conclusion": "success"}])
 
     def fresh_elsewhere(self, exclude: str) -> None:
         """Every other checked workflow has a run fresh enough to stay silent."""
@@ -427,6 +441,47 @@ class ConvertFreshnessTests(FreshnessBase, TrackingIssueContract):
         self.succeeding(event="workflow_dispatch")
         self.assert_only_write("issue close")
 
+    def test_runs_on_time_but_never_succeeding_opens_the_stale_issue(self):
+        """A job that hits timeout-minutes is cancelled, not failed, so notify-failure stays quiet (#523)."""
+        self.latest_run(timedelta(hours=1), conclusion="cancelled")
+        self.latest_success(timedelta(hours=13))
+        self.run_step()
+        call = self.assert_only_write("issue create")
+        body = call.flag("--body")
+        self.assertIn("no scheduled run has succeeded", body)
+        self.assertIn("12 hours", body)
+        self.assertIn(RUN_URL, body)
+
+    def test_runs_on_time_but_never_succeeding_comments_on_an_open_issue(self):
+        self.existing_issue(31)
+        self.latest_run(timedelta(hours=1), conclusion="cancelled")
+        self.latest_success(timedelta(hours=13))
+        self.run_step()
+        call = self.assert_only_write("issue comment")
+        self.assertEqual(call.argv[2], "31")
+        self.assertIn("no scheduled run has succeeded", call.flag("--body"))
+
+    def test_no_successful_run_at_all_is_stale(self):
+        self.latest_run(timedelta(hours=1), conclusion="cancelled")
+        self.fixture("runs-convert.yml-success.json", [])
+        self.run_step()
+        call = self.assert_only_write("issue create")
+        self.assertIn("ever succeeded", call.flag("--body"))
+
+    def test_a_single_cancelled_run_stays_quiet(self):
+        """One cancelled run is transient; only a success older than the window reports."""
+        self.latest_run(timedelta(hours=1), conclusion="cancelled")
+        self.latest_success(timedelta(hours=7))
+        self.run_step()
+        self.assert_no_write()
+
+    def test_a_success_within_the_window_closes_the_issue_after_timeouts(self):
+        self.existing_issue(31)
+        self.latest_run(timedelta(hours=1), conclusion="cancelled")
+        self.latest_success(timedelta(hours=7))
+        self.run_step()
+        self.assert_only_write("issue close")
+
 
 class WeeklyFreshnessBase(FreshnessBase, TrackingIssueContract):
     """The weekly drift workflows get the same treatment, on a weekly threshold."""
@@ -475,6 +530,13 @@ class WeeklyFreshnessBase(FreshnessBase, TrackingIssueContract):
         self.failing()
         body = self.assert_only_write("issue create").flag("--body")
         self.assertIn("runbooks/convert-stalled.md#automated-detection", body)
+
+    def test_weekly_checks_do_not_require_a_recent_success(self):
+        """Only convert.yml gets the no-success-within-window check (#523); weekly drift workflows keep the started-at check alone."""
+        self.succeeding()
+        for call in self.calls():
+            if "--status" in call.argv:
+                self.assertEqual(call.flag("--workflow"), "convert.yml")
 
 
 class CruxFreshnessTests(WeeklyFreshnessBase):

@@ -3,10 +3,14 @@ name: convert freshness
 # convert.yml runs every 6 hours; GitHub silently disables schedules on idle
 # repos and can drop runs, so nothing notices when they stop. This daily check
 # files a tracking issue when the newest scheduled convert.yml run is older
-# than twice that period. It does the same for the weekly drift workflows
-# (crux.yml, hotshot.yml, quorum-companion.yml), whose notify-failure jobs
-# only fire when a run actually executes, so a disabled schedule would
-# otherwise make the drift signal disappear silently (#501).
+# than twice that period. For convert.yml it also requires a successful
+# scheduled run within that window: a job that hits its timeout-minutes is
+# cancelled, not failed, so runs that time out every time leave convert.yml's
+# notify-failure quiet while the formula goes stale (#523). The weekly drift
+# workflows (crux.yml, hotshot.yml, quorum-companion.yml) get the started-at
+# check only; their notify-failure jobs only fire when a run actually executes,
+# so a disabled schedule would otherwise make the drift signal disappear
+# silently (#501).
 on:
   schedule:
     - cron: "43 7 * * *"
@@ -31,10 +35,18 @@ jobs:
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
           set -euo pipefail
-          # One staleness check per scheduled workflow: <workflow> <tracking-issue title> <max age in seconds> <runbook>
+          threshold_for() {
+            if [ "$1" -ge 172800 ]; then
+              echo "$(( $1 / 86400 )) days"
+            else
+              echo "$(( $1 / 3600 )) hours"
+            fi
+          }
+          # One staleness check per scheduled workflow:
+          # <workflow> <tracking-issue title> <max age in seconds> <runbook> [success max age in seconds]
           check_workflow() {
-            local workflow="$1" title="$2" max_age="$3" runbook="$4"
-            local existing latest age threshold detail body
+            local workflow="$1" title="$2" max_age="$3" runbook="$4" success_max_age="${5:-}"
+            local existing latest age detail body latest_success success_age
             existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
               --jq "[.[] | select(.title == \"$title\")][0].number // empty")
             latest=$(gh run list --workflow "$workflow" --event schedule --limit 1 \
@@ -43,17 +55,34 @@ jobs:
             if [ -n "$latest" ]; then
               age=$(( $(date +%s) - $(date -d "$latest" +%s) ))
             fi
+            detail=""
             if [ "$age" -lt 0 ] || [ "$age" -gt "$max_age" ]; then
               if [ -n "$latest" ]; then
-                if [ "$max_age" -ge 172800 ]; then
-                  threshold="$(( max_age / 86400 )) days"
-                else
-                  threshold="$(( max_age / 3600 )) hours"
-                fi
-                detail="The newest scheduled \`$workflow\` run started at ${latest}, more than ${threshold} ago."
+                detail="The newest scheduled \`$workflow\` run started at ${latest}, more than $(threshold_for "$max_age") ago."
               else
                 detail="No scheduled \`$workflow\` run was found."
               fi
+            elif [ -n "$success_max_age" ]; then
+              # Runs are starting on time, but a job that hits its
+              # timeout-minutes is cancelled, not failed, so convert.yml's
+              # notify-failure stays quiet while every run times out (#523).
+              # A single cancelled run stays quiet too: the last success must
+              # be older than the window, which takes more than one miss.
+              latest_success=$(gh run list --workflow "$workflow" --event schedule --status success --limit 1 \
+                --json createdAt --jq '.[0].createdAt // empty')
+              success_age=-1
+              if [ -n "$latest_success" ]; then
+                success_age=$(( $(date +%s) - $(date -d "$latest_success" +%s) ))
+              fi
+              if [ "$success_age" -lt 0 ] || [ "$success_age" -gt "$success_max_age" ]; then
+                if [ -n "$latest_success" ]; then
+                  detail="The newest scheduled \`$workflow\` run started at ${latest}, but no scheduled run has succeeded since ${latest_success}, more than $(threshold_for "$success_max_age") ago."
+                else
+                  detail="The newest scheduled \`$workflow\` run started at ${latest}, but no scheduled run has ever succeeded."
+                fi
+              fi
+            fi
+            if [ -n "$detail" ]; then
               body="${detail} Checked by ${RUN_URL}"
               if [ -n "$existing" ]; then
                 gh issue comment "$existing" --body "$body"
@@ -65,7 +94,7 @@ jobs:
               gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}"
             fi
           }
-          check_workflow convert.yml "Convert pipeline stale" "$MAX_AGE_SECONDS" runbooks/convert-stalled.md
+          check_workflow convert.yml "Convert pipeline stale" "$MAX_AGE_SECONDS" runbooks/convert-stalled.md "$MAX_AGE_SECONDS"
           check_workflow crux.yml "crux formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"
           check_workflow hotshot.yml "hotshot formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"
           check_workflow quorum-companion.yml "quorum-companion cask stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection"

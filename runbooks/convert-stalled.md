@@ -19,7 +19,9 @@ producer of formula updates.
 - A scheduled or promotion-triggered (`repository_dispatch`) failure opens a
   `Convert pipeline failing` issue.
 - The daily `convert freshness` workflow opens a `Convert pipeline stale`
-  issue when no scheduled run started in the last ~12 hours (see
+  issue when no scheduled run started in the last ~12 hours, or when runs
+  keep starting on time but none has succeeded in that window (every run
+  timed out and was cancelled; see
   [Automated detection](#automated-detection)).
 - `hive-contribute --wrapper-version` on a fresh install prints an `image=`
   digest that differs from the current upstream `stable` digest:
@@ -182,6 +184,17 @@ checks daily that a scheduled `convert.yml` run started within the last 12
 hours (twice its 6-hour period). If not, it opens or updates an issue titled
 `Convert pipeline stale`, and closes it at the next daily check that finds a
 fresh scheduled run (so up to ~24 hours after recovery).
+
+For `convert.yml` the check also requires a successful scheduled run within
+the same 12 hours: a job that hits its `timeout-minutes` is cancelled, not
+failed, and a cancelled result writes nothing, so runs whose `build` or
+`publish` job times out leave `notify-failure` quiet while the formula goes
+stale (#523). When scheduled runs keep starting on time but none has
+succeeded within the window, the check opens or updates the same
+`Convert pipeline stale` issue, naming the last successful run. A single
+cancelled run stays quiet by design — the last success must be older than
+the window, which takes more than one missed run — and the issue closes at
+the next check that finds a success within the window.
 
 The same workflow also checks the weekly drift workflows — `crux.yml`,
 `hotshot.yml` and `quorum-companion.yml` — whose `notify-failure` jobs only
