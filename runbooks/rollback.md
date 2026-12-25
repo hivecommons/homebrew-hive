@@ -105,6 +105,14 @@ that digest (for example after a release is deleted, or with `force=true`) will
 regenerate the bad formula. Fix the channel upstream first, and do not delete
 release assets of a digest that upstream still serves.
 
+A merge to `main` that touches `scripts/generate-formula.py`,
+`scripts/contribute-wrapper.sh.in` or `.github/workflows/convert.yml` also
+converts `stable`, including a follow-up fix for this incident. Like
+`force=true`, it does not skip a digest whose release exists, although it keeps
+the assets of a release that a formula or generated PR already used. Until the
+channel is fixed upstream, close any `generated/contribute` PR for the bad
+digest instead of merging it.
+
 ## Verify
 
 For Option A, use `brew reinstall`, not `brew upgrade`, to replace an already
@@ -205,7 +213,7 @@ until upgraded.
    served and still matches the pinned checksum:
 
    ```sh
-   curl -sIL "<restored-url>" | head -n 1        # expect HTTP 200
+   curl -sIL -o /dev/null -w '%{http_code}\n' "<restored-url>"   # expect 200
    curl -sL "<restored-url>" | shasum -a 256     # must equal the restored sha256
    ```
 

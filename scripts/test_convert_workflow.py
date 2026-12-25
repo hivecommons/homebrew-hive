@@ -423,5 +423,28 @@ class SifManifestContractTests(unittest.TestCase):
         self.assertIn("gh release upload \"$TAG\" dist/*.sif dist/*.sha256", text)
 
 
+class RollbackRunbookTest(unittest.TestCase):
+    """runbooks/rollback.md must match what happens during a rollback."""
+
+    RUNBOOK = REPO_ROOT / "runbooks" / "rollback.md"
+
+    def test_names_every_push_path_that_reconverts(self) -> None:
+        match = re.search(
+            r"  push:\n    branches: \[main\]\n    paths:\n((?:      - .+\n)+)",
+            CONVERT_YML.read_text(),
+        )
+        self.assertIsNotNone(match, "push paths not found in convert.yml")
+        section = self.RUNBOOK.read_text().split("## Prevent re-introduction")[1]
+        section = section.split("\n## ")[0]
+        for line in match.group(1).splitlines():
+            self.assertIn(f"`{line.split('- ', 1)[1]}`", section)
+
+    def test_url_check_reports_the_status_after_redirects(self) -> None:
+        # A release asset answers 302 first, so `head -n 1` never shows 200.
+        text = self.RUNBOOK.read_text()
+        self.assertNotRegex(text, r"curl -sIL[^\n]*\| head -n ?1")
+        self.assertIn("-w '%{http_code}\\n'", text)
+
+
 if __name__ == "__main__":
     unittest.main()
