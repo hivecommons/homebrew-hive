@@ -423,6 +423,195 @@ class SifManifestContractTests(unittest.TestCase):
         self.assertIn("gh release upload \"$TAG\" dist/*.sif dist/*.sha256", text)
 
 
+COMMIT_STEP = "Commit generated formula"
+RELEASE_RUN_STEP = "Release held Tap CI run on the generated PR"
+
+# Logs every call, one line per argv, and applies the step's own --jq filters
+# with the real jq to the JSON fixtures in $GH_DIR.
+COMMIT_GH_STUB = """#!/usr/bin/env bash
+record="$*"
+printf '%s\\n' "${record//$'\\n'/ }" >> "$GH_DIR/calls.log"
+filter=""
+args=("$@")
+for i in "${!args[@]}"; do [ "${args[$i]}" = --jq ] && filter="${args[$((i + 1))]}"; done
+case "$1 $2" in
+  "pr list")
+    if [[ " $* " == *" --head "* ]]; then fixture=head.json; else fixture=open.json; fi
+    jq -r "$filter" "$GH_DIR/$fixture" ;;
+  "pr create") echo "https://github.com/o/r/pull/77" ;;
+  "pr edit"|"pr close") ;;
+  "pr view") [ -n "$MERGEABLE" ] || exit 1; echo "$MERGEABLE" ;;
+  "api --paginate")
+    echo x >> "$GH_DIR/polls"
+    fixture="runs.json"
+    [ "$(wc -l < "$GH_DIR/polls")" -ge "$RUNS_AFTER" ] || fixture=none.json
+    jq -r "$filter" "$GH_DIR/$fixture" ;;
+  "api -X") echo "{}" ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+"""
+
+
+def stub_bin(root: Path) -> dict[str, str]:
+    """Put the gh stub and a no-op sleep first on PATH; return the env for them."""
+    bindir = root / "bin"
+    bindir.mkdir()
+    for name, body in (("gh", COMMIT_GH_STUB), ("sleep", "#!/bin/sh\n")):
+        (bindir / name).write_text(body)
+        (bindir / name).chmod(0o755)
+    # An inherited GIT_AUTHOR_*/GIT_COMMITTER_* would override the step's own identity.
+    inherited = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
+    return {**inherited, "PATH": f"{bindir}{os.pathsep}{os.environ['PATH']}", "GH_DIR": str(root),
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_NOSYSTEM": "1"}
+
+
+def logged_calls(root: Path) -> list[str]:
+    log = root / "calls.log"
+    return log.read_text().splitlines() if log.exists() else []
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("git"), "jq and git are required")
+class CommitFormulaStepTests(unittest.TestCase):
+    """One long-lived branch and PR per channel, replaced on every run."""
+
+    BRANCH = "generated/contribute"
+
+    def setUp(self):
+        self.root = Path(tempfile.mkdtemp(prefix="commit-formula-"))
+        self.addCleanup(shutil.rmtree, self.root, ignore_errors=True)
+        self.env = stub_bin(self.root)
+        self.work = self.root / "work"
+        self.git("init", "-q", "--bare", "origin.git", cwd=self.root)
+        self.git("clone", "-q", "origin.git", "work", cwd=self.root)
+        (self.work / "Formula").mkdir()
+        self.formula = self.work / "Formula" / "contribute.rb"
+        self.formula.write_text("old\n")
+        self.git("add", "-A")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "base")
+        self.git("push", "-q", "origin", "HEAD:main")
+        self.fixture("head.json", [])
+        self.fixture("open.json", [])
+
+    def git(self, *args: str, cwd: Path | None = None) -> str:
+        return subprocess.run(["git", *args], cwd=cwd or self.work, env=self.env,
+                              capture_output=True, text=True, check=True).stdout.strip()
+
+    def fixture(self, name: str, payload) -> None:
+        (self.root / name).write_text(json.dumps(payload))
+
+    def run_step(self) -> dict[str, str]:
+        out = self.root / "output"
+        out.write_text("")
+        script = step_script(COMMIT_STEP).replace("${{ steps.release.outputs.url }}", "https://example/release")
+        proc = subprocess.run(
+            ["bash", "-c", script], cwd=self.work, capture_output=True, text=True,
+            env={**self.env, "GITHUB_OUTPUT": str(out), "TAG": "contribute-0123456789ab",
+                 "CHANNEL": "stable", "DIGEST": "sha256:x", "FORMULA": "contribute"},
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        return dict(line.split("=", 1) for line in out.read_text().splitlines())
+
+    def pushed(self, fmt: str) -> str:
+        return self.git("log", "-1", f"--format={fmt}", self.BRANCH, cwd=self.root / "origin.git")
+
+    def test_unchanged_formula_pushes_nothing(self):
+        self.assertEqual(self.run_step(), {})
+        self.assertEqual(logged_calls(self.root), [])
+        self.assertEqual(self.git("branch", "--list", "generated/*", cwd=self.root / "origin.git"), "")
+
+    def test_first_run_pushes_a_signed_off_commit_and_opens_the_pr(self):
+        self.formula.write_text("new\n")
+        outputs = self.run_step()
+        self.assertEqual(outputs, {"pr": "77", "head_sha": self.pushed("%H")})
+        self.assertIn("Signed-off-by: github-actions[bot]", self.pushed("%B"))
+        self.assertIn("Image digest: sha256:x", self.pushed("%B"))
+        creates = [c for c in logged_calls(self.root) if c.startswith("pr create")]
+        self.assertEqual(len(creates), 1)
+        self.assertIn(f"--head {self.BRANCH} --base main", creates[0])
+
+    def test_existing_branch_is_replaced_and_its_pr_edited(self):
+        self.git("push", "-q", "origin", f"HEAD:{self.BRANCH}")
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com",
+                 "commit", "-q", "--allow-empty", "-m", "diverged")
+        self.git("push", "-qf", "origin", f"HEAD:{self.BRANCH}")
+        self.git("reset", "-q", "--hard", "HEAD~1")
+        self.formula.write_text("new\n")
+        self.fixture("head.json", [{"number": 12}])
+        outputs = self.run_step()
+        self.assertEqual(outputs["pr"], "12")
+        self.assertEqual(outputs["head_sha"], self.pushed("%H"))
+        calls = logged_calls(self.root)
+        self.assertTrue(any(c.startswith("pr edit 12 ") for c in calls), calls)
+        self.assertFalse(any(c.startswith("pr create") for c in calls), calls)
+
+    def test_closes_only_legacy_per_tag_prs_of_this_channel(self):
+        self.formula.write_text("new\n")
+        self.fixture("open.json", [
+            {"number": 5, "headRefName": "generated/contribute-8d0610f72958"},
+            {"number": 6, "headRefName": "generated/contribute-candidate"},
+            {"number": 77, "headRefName": "generated/contribute-0123456789ab"},
+        ])
+        self.run_step()
+        closes = [c for c in logged_calls(self.root) if c.startswith("pr close")]
+        self.assertEqual(len(closes), 1, closes)
+        self.assertTrue(closes[0].startswith("pr close 5 --delete-branch"), closes[0])
+        self.assertIn("Superseded by #77", closes[0])
+
+
+@unittest.skipUnless(shutil.which("jq"), "jq is required")
+class ReleaseHeldRunStepTests(unittest.TestCase):
+    """Only this repository's held runs for the pushed head get approved."""
+
+    def run_step(self, runs: list[tuple[int, str]], runs_after: int = 1,
+                 mergeable: str = "MERGEABLE") -> tuple[list[str], str]:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            env = stub_bin(root)
+            (root / "runs.json").write_text(json.dumps({"workflow_runs": [
+                {"id": run_id, "head_repository": {"full_name": repo}} for run_id, repo in runs]}))
+            (root / "none.json").write_text(json.dumps({"workflow_runs": []}))
+            proc = subprocess.run(
+                ["bash", "-c", step_script(RELEASE_RUN_STEP)], cwd=tmp, capture_output=True, text=True,
+                env={**env, "GITHUB_REPOSITORY": "o/r", "HEAD_SHA": "abc123", "PR": "77",
+                     "RUNS_AFTER": str(runs_after), "MERGEABLE": mergeable},
+            )
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            return logged_calls(root), proc.stdout
+
+    def approvals(self, calls: list[str]) -> list[str]:
+        return [c.split()[3] for c in calls if c.startswith("api -X POST ")]
+
+    def test_approves_held_runs_from_this_repository_only(self):
+        calls, out = self.run_step([(1, "o/r"), (2, "fork/r"), (3, "o/r")])
+        self.assertEqual(self.approvals(calls),
+                         ["repos/o/r/actions/runs/1/approve", "repos/o/r/actions/runs/3/approve"])
+        self.assertIn("head_sha=abc123&status=action_required", calls[0])
+        self.assertNotIn("::warning::", out)
+
+    def test_keeps_polling_until_the_held_run_appears(self):
+        calls, out = self.run_step([(1, "o/r")], runs_after=3)
+        self.assertEqual(sum(c.startswith("api --paginate") for c in calls), 3)
+        self.assertEqual(self.approvals(calls), ["repos/o/r/actions/runs/1/approve"])
+        self.assertNotIn("::warning::", out)
+
+    def test_warns_without_failing_when_no_run_appears(self):
+        for mergeable, warning in (
+            ("CONFLICTING", "PR #77 conflicts with main"),
+            ("MERGEABLE", "(mergeable=MERGEABLE)"),
+            ("", "(mergeable=UNKNOWN)"),  # `gh pr view` itself failed
+        ):
+            with self.subTest(mergeable=mergeable):
+                calls, out = self.run_step([(2, "fork/r")], mergeable=mergeable)
+                self.assertEqual(sum(c.startswith("api --paginate") for c in calls), 12)
+                self.assertEqual(self.approvals(calls), [])
+                self.assertIn("::warning::", out)
+                self.assertIn(warning, out)
+
+    def test_runs_only_after_a_formula_was_pushed(self):
+        self.assertIn(f"- name: {RELEASE_RUN_STEP}\n        if: steps.commit.outputs.head_sha != ''\n",
+                      CONVERT_YML.read_text())
+
+
 class RollbackRunbookTest(unittest.TestCase):
     """runbooks/rollback.md must match what happens during a rollback."""
 
