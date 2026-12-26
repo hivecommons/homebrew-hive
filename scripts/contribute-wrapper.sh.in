@@ -206,7 +206,12 @@
         # never stop another invocation's instance.
         cleanup_instance() {
           [[ -z "$attach_pid" ]] || kill "$attach_pid" 2>/dev/null || true
-          apptainer instance stop "$name" || true
+          # A failed stop leaves the instance running under the same name, so
+          # the next start fails on the name; say how to clear it. Cleanup
+          # must not change the wrapper's exit status, so only report it.
+          if ! apptainer instance stop "$name"; then
+            echo "@BINARY@: failed to stop Apptainer instance '$name'; it may still be running and the next start can fail on the name. Stop it with 'apptainer instance stop $name' (or 'apptainer instance stop --force $name' if it refuses)." >&2
+          fi
           if [[ -n "$relay_pid" ]]; then
             kill "$relay_pid" 2>/dev/null || true
             wait "$relay_pid" 2>/dev/null || true
@@ -233,7 +238,9 @@
           if ! kill -0 "$relay_pid" 2>/dev/null; then
             status=0
             wait "$relay_pid" || status=$?
-            echo "@BINARY@: relay exited before its tmux session was ready." >&2
+            # Report the relay's own status before the 0-to-1 fallback below
+            # replaces it, so the value to diagnose is not lost.
+            echo "@BINARY@: relay exited with status $status before its tmux session was ready." >&2
             [[ "$status" != 0 ]] || status=1
             exit "$status"
           fi

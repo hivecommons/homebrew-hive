@@ -664,6 +664,7 @@ class WrapperTests(unittest.TestCase):
                 sys.exit(int(os.environ.get("STUB_START_EXIT", "0")))
             if args[:2] == ["instance", "stop"]:
                 Path(str(base) + ".stopped").touch()
+                sys.exit(int(os.environ.get("STUB_STOP_EXIT", "0")))
             elif args[0] == "run":
                 if "STUB_RELAY_EXIT" in os.environ:
                     sys.exit(int(os.environ["STUB_RELAY_EXIT"]))
@@ -781,6 +782,43 @@ class WrapperTests(unittest.TestCase):
                     if "STUB_NEVER_READY" in failure or "STUB_RELAY_EXIT" in failure:
                         self.assertFalse(any("attach" in call for call in calls))
                     self.assertEqual(self.lima_env_files(), [])
+
+    def test_interactive_relay_exit_status_is_reported(self):
+        self.add_instance_stubs()
+        for runtime in ("apptainer", "lima"):
+            # A relay status of 0 is turned into 1, but the message must still
+            # name the relay's own status in both cases.
+            for relay_exit, wrapper_status in (("8", 8), ("0", 1)):
+                with self.subTest(runtime=runtime, relay_exit=relay_exit):
+                    self.reset_instance_records()
+                    proc = self.run_wrapper(tty=True, env={
+                        "HIVE_CONTRIBUTE_RUNTIME": runtime, "CONTRIBUTOR_MODE": "interactive",
+                        "STUB_RELAY_EXIT": relay_exit,
+                    })
+                    self.assertEqual(proc.returncode, wrapper_status, proc.stderr)
+                    self.assertIn(
+                        f"relay exited with status {relay_exit} before its tmux session was ready",
+                        proc.stderr)
+                    self.assertEqual(self.lima_env_files(), [])
+
+    def test_interactive_failed_stop_names_instance_and_command(self):
+        self.add_instance_stubs()
+        for runtime in ("apptainer", "lima"):
+            with self.subTest(runtime=runtime):
+                self.reset_instance_records()
+                proc = self.run_wrapper(tty=True, env={
+                    "HIVE_CONTRIBUTE_RUNTIME": runtime, "CONTRIBUTOR_MODE": "interactive",
+                    "STUB_ATTACH_EXIT": "0", "STUB_STOP_EXIT": "5",
+                    "HIVE_CONTAINER_NAME": "relay-stuck",
+                })
+                # A failed stop is reported with the instance name and the
+                # command to clear it, and does not change the exit status.
+                self.assertEqual(proc.returncode, 0, proc.stderr)
+                self.assertIn("failed to stop Apptainer instance 'relay-stuck'", proc.stderr)
+                self.assertIn("apptainer instance stop relay-stuck", proc.stderr)
+                calls = [record["argv"] for record in self.instance_records()]
+                self.assertEqual(calls[-1], ["instance", "stop", "relay-stuck"])
+                self.assertEqual(self.lima_env_files(), [])
 
     def test_home_workspace_is_refused_by_default(self):
         self.add_stub("apptainer")
