@@ -634,6 +634,14 @@ class RollbackRunbookTest(unittest.TestCase):
         self.assertNotRegex(text, r"curl -sIL[^\n]*\| head -n ?1")
         self.assertIn("-w '%{http_code}\\n'", text)
 
+    def test_names_the_upstream_issues_a_revert_triggers(self) -> None:
+        section = self.RUNBOOK.read_text().split("## While a hand-maintained rollback is in place")[1]
+        section = " ".join(section.split("\n## ")[0].split())
+        for name in ("hotshot", "crux", "quorum-companion"):
+            workflow = (REPO_ROOT / ".github" / "workflows" / f"{name}.yml").read_text()
+            title = re.search(r'title="([^"]+ behind upstream)"', workflow).group(1)
+            self.assertIn(f"`{title}`", section)
+
 
 if __name__ == "__main__":
     unittest.main()
