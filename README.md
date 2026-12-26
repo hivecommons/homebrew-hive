@@ -270,7 +270,8 @@ closes a "Convert pipeline stale" tracking issue when the newest scheduled
 `issues: write`). It applies the same check to the weekly drift workflows
 (`crux.yml`, `hotshot.yml`, `quorum-companion.yml`) on a 14-day threshold,
 opening a "<workflow> stale" tracking issue per workflow when their schedules
-go quiet, so a schedule GitHub silently disabled cannot hide the drift signal.
+go quiet or their runs stop succeeding, so neither a schedule GitHub silently
+disabled nor a job that always times out can hide the drift signal.
 Because it is schedule-triggered too, GitHub's 60-day
 inactivity disable silences it along with `convert.yml`; see
 [`runbooks/convert-stalled.md`](runbooks/convert-stalled.md#automated-detection).
