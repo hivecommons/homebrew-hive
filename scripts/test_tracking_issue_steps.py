@@ -375,6 +375,54 @@ class ConvertNotifyFailureTests(NotifyFailureBase):
         self.assert_only_write("issue close")
 
 
+class ConvertPushReconversionTests(TrackingIssueStepBase):
+    """A failed push re-conversion stays visible after scheduled runs skip the digest."""
+
+    workflow = "convert.yml"
+    step = "Track a failed push re-conversion until a stable publish"
+    title = "Convert push re-conversion failing"
+
+    def run_results(self, event: str, results: str, channel: str = "stable") -> None:
+        self.run_step(event, RESULTS=results, PUBLISH_RESULT=results.split()[-1], CHANNEL=channel)
+
+    def test_notify_failure_job_gates_push_runs_in(self):
+        text = (WORKFLOWS / self.workflow).read_text()
+        job = re.search(r"(?ms)^  notify-failure:\n(.*?)(?=^  \S|\Z)", text).group(1)
+        self.assertIn("github.event_name == 'push'", job)
+        self.assertIn("if: github.event_name != 'push'", job)
+
+    def test_push_failure_or_timeout_opens_the_issue(self):
+        for results in ("failure skipped skipped", "success failure skipped", "success cancelled skipped"):
+            with self.subTest(results=results):
+                self.setUp()
+                self.run_results("push", results)
+                call = self.assert_only_write("issue create")
+                self.assertEqual(call.flag("--title"), self.title)
+
+    def test_repeated_push_failure_comments_on_the_open_issue(self):
+        self.existing_issue(31)
+        self.run_results("push", "success success failure")
+        self.assert_only_write("issue comment")
+
+    def test_scheduled_runs_without_a_publish_leave_the_issue_alone(self):
+        for results in ("success skipped skipped", "success failure skipped"):
+            with self.subTest(results=results):
+                self.setUp()
+                self.existing_issue(31)
+                self.run_results("schedule", results)
+                self.assert_no_write()
+
+    def test_stable_publish_closes_the_issue(self):
+        self.existing_issue(31)
+        self.run_results("push", "success success success")
+        self.assert_only_write("issue close")
+
+    def test_candidate_publish_keeps_the_issue_open(self):
+        self.existing_issue(31)
+        self.run_results("workflow_dispatch", "success success success", channel="candidate")
+        self.assert_no_write()
+
+
 class FreshnessBase(TrackingIssueStepBase):
     """convert-freshness.yml checks one workflow per call; fixtures are per workflow."""
 
