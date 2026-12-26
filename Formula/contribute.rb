@@ -6,7 +6,7 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261226.104000.4f309608494f"
+  version "20261226.132350.4f309608494f"
   sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
   license "Apache-2.0"
 
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261226.104000.4f309608494f"
+      WRAPPER_VERSION="20261226.132350.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       IMAGE_DIGEST="sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
@@ -238,7 +238,18 @@ class Contribute < Formula
         # never stop another invocation's instance.
         cleanup_instance() {
           [[ -z "$attach_pid" ]] || kill "$attach_pid" 2>/dev/null || true
-          apptainer instance stop "$name" || true
+          # A failed stop leaves the instance running under the same name, so
+          # the next start fails on the name; say how to clear it. Cleanup
+          # must not change the wrapper's exit status, so only report it.
+          # This function runs on the Linux host or in the Lima guest (where
+          # lima_run sets HIVE_LIMA_GUEST); in the guest the hint must be
+          # wrapped in `limactl shell apptainer` so the macOS user can run it
+          # as printed, from the host where the message is shown.
+          if ! apptainer instance stop "$name"; then
+            local stop_prefix=""
+            [[ "${HIVE_LIMA_GUEST:-}" != 1 ]] || stop_prefix="limactl shell apptainer "
+            echo "hive-contribute: failed to stop Apptainer instance '$name'; it may still be running and the next start can fail on the name. Stop it with '${stop_prefix}apptainer instance stop $name' (or '${stop_prefix}apptainer instance stop --force $name' if it refuses)." >&2
+          fi
           if [[ -n "$relay_pid" ]]; then
             kill "$relay_pid" 2>/dev/null || true
             wait "$relay_pid" 2>/dev/null || true
@@ -265,7 +276,9 @@ class Contribute < Formula
           if ! kill -0 "$relay_pid" 2>/dev/null; then
             status=0
             wait "$relay_pid" || status=$?
-            echo "hive-contribute: relay exited before its tmux session was ready." >&2
+            # Report the relay's own status before the 0-to-1 fallback below
+            # replaces it, so the value to diagnose is not lost.
+            echo "hive-contribute: relay exited with status $status before its tmux session was ready." >&2
             [[ "$status" != 0 ]] || status=1
             exit "$status"
           fi
@@ -361,6 +374,10 @@ class Contribute < Formula
           # environment; secrets remain in the private file, never in argv.
           declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS >>"$lima_env_file"
           declare -f apptainer_interactive >>"$lima_env_file"
+          # Mark the guest so shared code can tell where it runs: the
+          # failed-stop hint must prefix `limactl shell apptainer` to name a
+          # command the macOS user can run from the host.
+          printf 'export HIVE_LIMA_GUEST=1\n' >>"$lima_env_file"
           limactl shell apptainer bash -c '. "$1"; shift; apptainer_interactive "$@"' _ "$lima_env_file" "docker://$IMAGE_REF" "$@" || status=$?
         fi
         rm -f "$lima_env_file"
@@ -526,7 +543,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261226.104000.4f309608494f",
+      "hive-contribute 20261226.132350.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
