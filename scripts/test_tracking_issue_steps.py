@@ -385,7 +385,7 @@ class FreshnessBase(TrackingIssueStepBase):
         self.fixture(f"runs-{workflow}.json", [{"createdAt": iso(age), "conclusion": conclusion}])
 
     def latest_success(self, age: timedelta, workflow: str = "convert.yml") -> None:
-        """The newest scheduled run with --status success; only convert.yml is queried that way."""
+        """The newest scheduled run with --status success."""
         self.fixture(f"runs-{workflow}-success.json", [{"createdAt": iso(age), "conclusion": "success"}])
 
     def fresh_elsewhere(self, exclude: str) -> None:
@@ -531,12 +531,20 @@ class WeeklyFreshnessBase(FreshnessBase, TrackingIssueContract):
         body = self.assert_only_write("issue create").flag("--body")
         self.assertIn("runbooks/convert-stalled.md#automated-detection", body)
 
-    def test_weekly_checks_do_not_require_a_recent_success(self):
-        """Only convert.yml gets the no-success-within-window check (#523); weekly drift workflows keep the started-at check alone."""
-        self.succeeding()
-        for call in self.calls():
-            if "--status" in call.argv:
-                self.assertEqual(call.flag("--workflow"), "convert.yml")
+    def test_runs_on_time_but_no_success_for_two_periods_is_stale(self):
+        """A weekly job that times out is cancelled, so notify-failure stays quiet."""
+        self.latest_run(timedelta(hours=1), workflow=self.workflow_file, conclusion="cancelled")
+        self.latest_success(timedelta(days=15), workflow=self.workflow_file)
+        self.run_step()
+        body = self.assert_only_write("issue create").flag("--body")
+        self.assertIn("no scheduled run has succeeded", body)
+        self.assertIn("14 days", body)
+
+    def test_a_single_cancelled_weekly_run_stays_quiet(self):
+        self.latest_run(timedelta(hours=1), workflow=self.workflow_file, conclusion="cancelled")
+        self.latest_success(timedelta(days=7), workflow=self.workflow_file)
+        self.run_step()
+        self.assert_no_write()
 
 
 class CruxFreshnessTests(WeeklyFreshnessBase):
