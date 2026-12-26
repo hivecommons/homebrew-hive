@@ -209,8 +209,14 @@
           # A failed stop leaves the instance running under the same name, so
           # the next start fails on the name; say how to clear it. Cleanup
           # must not change the wrapper's exit status, so only report it.
+          # This function runs on the Linux host or in the Lima guest (where
+          # lima_run sets HIVE_LIMA_GUEST); in the guest the hint must be
+          # wrapped in `limactl shell apptainer` so the macOS user can run it
+          # as printed, from the host where the message is shown.
           if ! apptainer instance stop "$name"; then
-            echo "@BINARY@: failed to stop Apptainer instance '$name'; it may still be running and the next start can fail on the name. Stop it with 'apptainer instance stop $name' (or 'apptainer instance stop --force $name' if it refuses)." >&2
+            local stop_prefix=""
+            [[ "${HIVE_LIMA_GUEST:-}" != 1 ]] || stop_prefix="limactl shell apptainer "
+            echo "@BINARY@: failed to stop Apptainer instance '$name'; it may still be running and the next start can fail on the name. Stop it with '${stop_prefix}apptainer instance stop $name' (or '${stop_prefix}apptainer instance stop --force $name' if it refuses)." >&2
           fi
           if [[ -n "$relay_pid" ]]; then
             kill "$relay_pid" 2>/dev/null || true
@@ -336,6 +342,10 @@
           # environment; secrets remain in the private file, never in argv.
           declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS >>"$lima_env_file"
           declare -f apptainer_interactive >>"$lima_env_file"
+          # Mark the guest so shared code can tell where it runs: the
+          # failed-stop hint must prefix `limactl shell apptainer` to name a
+          # command the macOS user can run from the host.
+          printf 'export HIVE_LIMA_GUEST=1\n' >>"$lima_env_file"
           limactl shell apptainer bash -c '. "$1"; shift; apptainer_interactive "$@"' _ "$lima_env_file" "docker://$IMAGE_REF" "$@" || status=$?
         fi
         rm -f "$lima_env_file"

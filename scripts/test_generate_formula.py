@@ -815,7 +815,18 @@ class WrapperTests(unittest.TestCase):
                 # command to clear it, and does not change the exit status.
                 self.assertEqual(proc.returncode, 0, proc.stderr)
                 self.assertIn("failed to stop Apptainer instance 'relay-stuck'", proc.stderr)
-                self.assertIn("apptainer instance stop relay-stuck", proc.stderr)
+                # The hint must name a command the user can run where the
+                # message reaches them: bare apptainer on Linux, but wrapped
+                # in `limactl shell apptainer` when the function ran in the
+                # Lima guest on macOS.
+                prefix = "limactl shell apptainer " if runtime == "lima" else ""
+                self.assertIn(
+                    f"Stop it with '{prefix}apptainer instance stop relay-stuck'", proc.stderr)
+                self.assertIn(
+                    f"(or '{prefix}apptainer instance stop --force relay-stuck' if it refuses)",
+                    proc.stderr)
+                if runtime == "apptainer":
+                    self.assertNotIn("limactl shell", proc.stderr)
                 calls = [record["argv"] for record in self.instance_records()]
                 self.assertEqual(calls[-1], ["instance", "stop", "relay-stuck"])
                 self.assertEqual(self.lima_env_files(), [])
