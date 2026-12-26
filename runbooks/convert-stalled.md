@@ -18,6 +18,9 @@ producer of formula updates.
   latest scheduled run is older than ~12 hours (cron is `17 */6 * * *`).
 - A scheduled or promotion-triggered (`repository_dispatch`) failure opens a
   `Convert pipeline failing` issue.
+- A push re-conversion that fails or times out opens a
+  `Convert push re-conversion failing` issue, closed when a stable formula is
+  next published. Re-run that run, or push a fix.
 - The daily `convert freshness` workflow opens a `Convert pipeline stale`
   issue when no scheduled run started in the last ~12 hours, or when runs
   keep starting on time but none has succeeded in that window (every run

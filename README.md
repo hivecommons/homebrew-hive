@@ -262,7 +262,8 @@ checkout can predate a generated PR that pins the tag, #510). It:
 The workflow pins third-party GitHub Actions by full commit SHA and grants
 write scopes per job: `contents: write` / `pull-requests: write` to the publish
 job, and `issues: write` to the failure-notification job that opens, updates
-and closes the "Convert pipeline failing" tracking issue.
+and closes the "Convert pipeline failing" tracking issue, plus a separate
+"Convert push re-conversion failing" issue for push runs.
 
 `.github/workflows/convert-freshness.yml` runs daily and opens, updates and
 closes a "Convert pipeline stale" tracking issue when the newest scheduled
