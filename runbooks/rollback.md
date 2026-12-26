@@ -232,3 +232,20 @@ until upgraded.
 If the bad release is upstream's fault, fix or re-release upstream and bump
 forward: change `version` and `sha256` together in one commit. Record the
 incident with [postmortem-template.md](postmortem-template.md).
+
+## While a hand-maintained rollback is in place
+
+The weekly `check-upstream` jobs compare each pin with the latest upstream
+release, so after a revert they open or comment on `hotshot formula behind
+upstream`, `crux formula behind upstream` or `quorum-companion cask behind
+upstream` and link the bump checklist. If the upstream release itself is bad,
+do not follow that issue: comment on it with the bad version and the incident
+so nobody bumps back to it.
+
+It clears once upstream publishes a fixed release and the tap bumps to it. A
+maintainer of the upstream repository can also mark the bad release as a
+pre-release, which keeps its assets and stops it being "latest":
+
+```sh
+gh release edit <bad-tag> --repo hivecommons/<name> --prerelease
+```
