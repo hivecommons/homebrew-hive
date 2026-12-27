@@ -331,9 +331,9 @@ from-source flow (`just contribute-hive`) documented in hive's
 [contributor relay guide][relay-from-source]. The tap is an additional
 on-ramp, not a replacement.
 
-[roadmap]: https://github.com/hivecommons/hive/blob/v5/docs/contribute-distribution-roadmap.md
+[roadmap]: https://github.com/hivecommons/hive/blob/v6/docs/contribute-distribution-roadmap.md
 [hive]: https://github.com/hivecommons/hive
-[relay-from-source]: https://github.com/hivecommons/hive/blob/v5/src/docs/contributor-relay.md#from-source
-[relay-homebrew]: https://github.com/hivecommons/hive/blob/v5/src/docs/contributor-relay.md#homebrew
+[relay-from-source]: https://github.com/hivecommons/hive/blob/v6/src/docs/contributor-relay.md#from-source
+[relay-homebrew]: https://github.com/hivecommons/hive/blob/v6/src/docs/contributor-relay.md#homebrew
 [hub]: https://hive.hivecommons.dev
 [i6635]: https://github.com/hivecommons/hive/issues/6635
