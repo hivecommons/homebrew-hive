@@ -440,11 +440,20 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           RESULTS: ${{ needs.resolve.result }} ${{ needs.build.result }} ${{ needs.publish.result }}
+          PUBLISH_RESULT: ${{ needs.publish.result }}
+          CHANNEL: ${{ github.event.inputs.channel || github.event.client_payload.channel || 'stable' }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         if: github.event_name != 'push'
         run: |
           set -euo pipefail
           title="Convert pipeline failing"
+          closes="This issue closes automatically when a later scheduled run succeeds."
+          # Schedules convert only stable, so a green one says nothing about a
+          # failed candidate conversion: track candidate under its own title.
+          if [ "${CHANNEL:-stable}" = candidate ]; then
+            title="Convert candidate pipeline failing"
+            closes="Scheduled runs convert only stable; this issue closes automatically when a candidate formula is published."
+          fi
           existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
             --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [[ " $RESULTS " == *" failure "* ]]; then
@@ -453,10 +462,12 @@ jobs:
               gh issue comment "$existing" --body "$body"
             else
               gh issue create --title "$title" \
-                --body "$body"$'\n\n'"See runbooks/convert-stalled.md. This issue closes automatically when a later scheduled run succeeds."
+                --body "$body"$'\n\n'"See runbooks/convert-stalled.md. $closes"
             fi
           elif [[ " $RESULTS " != *" cancelled "* && "$GITHUB_EVENT_NAME" = schedule && -n "$existing" ]]; then
             gh issue close "$existing" --comment "Scheduled run succeeded: ${RUN_URL}"
+          elif [[ "${CHANNEL:-stable}" = candidate && "${PUBLISH_RESULT:-}" = success && -n "$existing" ]]; then
+            gh issue close "$existing" --comment "Candidate formula published: ${RUN_URL}"
           fi
 
       # A push re-converts to ship a generator or wrapper change. If it fails,
