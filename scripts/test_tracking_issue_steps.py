@@ -375,6 +375,29 @@ class ConvertNotifyFailureTests(NotifyFailureBase):
         self.assert_only_write("issue close")
 
 
+class ConvertCandidateFailureTests(TrackingIssueStepBase):
+    """Schedules convert only stable, so they must not close a candidate failure."""
+
+    workflow = "convert.yml"
+    step = NOTIFY_STEP
+    title = "Convert candidate pipeline failing"
+
+    def test_candidate_failure_opens_its_own_issue(self):
+        self.run_step("repository_dispatch", RESULTS="success failure skipped", CHANNEL="candidate")
+        call = self.assert_only_write("issue create")
+        self.assertEqual(call.flag("--title"), self.title)
+
+    def test_scheduled_stable_success_keeps_the_candidate_issue_open(self):
+        self.existing_issue(31)
+        self.run_step("schedule", RESULTS="success skipped skipped", CHANNEL="stable", PUBLISH_RESULT="skipped")
+        self.assert_no_write()
+
+    def test_candidate_publish_closes_the_candidate_issue(self):
+        self.existing_issue(31)
+        self.run_step("workflow_dispatch", RESULTS="success success success", CHANNEL="candidate", PUBLISH_RESULT="success")
+        self.assert_only_write("issue close")
+
+
 class ConvertPushReconversionTests(TrackingIssueStepBase):
     """A failed push re-conversion stays visible after scheduled runs skip the digest."""
 
