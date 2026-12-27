@@ -51,9 +51,11 @@ To bump `hotshot` to a new upstream tag `vX.Y.Z`:
 To bump `crux` to a new upstream tag `vX.Y.Z`:
 
 1. Confirm the tag and GitHub Release exist at hivecommons/crux (releases
-   are cut by tagging hivecommons/hive `crux/vX.Y.Z`; the hive `crux-sync`
-   workflow pushes `vX.Y.Z` to hivecommons/crux and its release workflow
-   publishes the archives).
+   are cut by pushing a `vX.Y.Z` tag to hivecommons/crux; its release
+   workflow, which runs on `v*` tags, publishes the archives. Tagging
+   hivecommons/hive `crux/vX.Y.Z` releases nothing: the hive `crux-sync`
+   workflow has been workflow_dispatch-only since hivecommons/hive#23890
+   retired the mirror, as the caveats in `Formula/crux.rb` record).
 2. Fetch the four sha256s from the release's `checksums.txt`:
    `curl -sL https://github.com/hivecommons/crux/releases/download/vX.Y.Z/checksums.txt`
 3. Update the version in the four `url` lines and the four `sha256` lines in
