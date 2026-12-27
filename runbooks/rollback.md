@@ -15,6 +15,8 @@ until upgraded; only new installs and upgrades are affected.
   `hive-contribute --help`, `brew test`).
 - `hive-contribute --wrapper-version` prints an unexpected `image=` digest.
 - Upstream (`hivecommons/hive`) reports the promoted image is bad.
+- `hive-contribute` misbehaves with a known-good `image=` digest: see
+  [a bad wrapper or generator change](#rolling-back-a-bad-wrapper-or-generator-change).
 
 ## Why a plain upstream rollback is not enough
 
@@ -112,6 +114,40 @@ converts `stable`, including a follow-up fix for this incident. Like
 the assets of a release that a formula or generated PR already used. Until the
 channel is fixed upstream, close any `generated/contribute` PR for the bad
 digest instead of merging it.
+
+## Rolling back a bad wrapper or generator change
+
+The image can be good while the script around it is bad: a regression in
+`scripts/contribute-wrapper.sh.in` or `scripts/generate-formula.py`. Options A
+and B alone do not fix this, because every later conversion, including a
+`force=true` run, renders the formula from the script on `main`.
+
+1. Revert the script change and open a PR against `main`:
+
+   ```sh
+   git switch -c revert-wrapper-BAD_COMMIT origin/main
+   git revert --no-edit BAD_COMMIT
+   git commit --amend -s --no-edit
+   git push origin HEAD
+   ```
+
+2. Wait for `Tap CI` to pass, then merge (needs a maintainer). The merge
+   converts `stable` again, keeps the release assets already served and
+   updates the `generated/contribute` PR.
+3. Merge the generated PR. Its formula version is later than the bad one, so
+   `brew update && brew upgrade hivecommons/hive/contribute` replaces the bad
+   wrapper. The `image=` digest does not identify the script, so check that
+   `hive-contribute --wrapper-version` reports the new version and that the
+   failing behaviour is gone.
+
+If users need relief before the revert can merge, apply
+[Option A](#option-a-revert-the-generated-formula-fastest) as well. The script
+revert is still required.
+
+The push converts only `stable`. If a `candidate` formula carries the fault,
+dispatch `convert.yml` with `channel=candidate` and `force=true` after the
+revert merges, and read [Recover](convert-stalled.md#recover) first: a manual
+force run replaces the SIF assets that the current formula pins.
 
 ## Verify
 
