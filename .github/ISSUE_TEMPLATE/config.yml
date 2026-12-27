@@ -4,7 +4,7 @@ contact_links:
     url: https://github.com/hivecommons/.github/blob/main/SECURITY.md
     about: Please do not file vulnerabilities as public issues. Follow the Hive Commons security policy instead.
   - name: Contributor relay problems
-    url: https://github.com/hivecommons/hive/blob/v5/src/docs/contributor-relay.md
+    url: https://github.com/hivecommons/hive/blob/v6/src/docs/contributor-relay.md
     about: The relay that hive-contribute runs is developed in hivecommons/hive. Check its docs and file relay bugs there.
   - name: hotshot app bugs and features
     url: https://github.com/hivecommons/hotshot/issues/new/choose

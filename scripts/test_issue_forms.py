@@ -229,6 +229,18 @@ class ContributingGuideTests(unittest.TestCase):
                 self.assertIn(f"Casks/{name}.rb", self.guide)
 
 
+class HiveDocLinkTests(unittest.TestCase):
+    """The stable image comes from hive's v6 line, so doc links must not send readers to v5."""
+
+    def test_hive_doc_links_point_at_v6(self):
+        link = re.compile(r"github\.com/hivecommons/hive/(?:blob|tree)/([^/\s)]+)/")
+        for path in (REPO_ROOT / "README.md", TEMPLATE_DIR / "config.yml"):
+            refs = link.findall(path.read_text())
+            with self.subTest(path=path.name):
+                self.assertTrue(refs, "no hive doc link found")
+                self.assertEqual(set(refs), {"v6"})
+
+
 @unittest.skipUnless(yaml, "PyYAML not installed")
 class BugReportContractTests(unittest.TestCase):
     """The bug form enumerates tap facts; keep it in step with their sources."""
