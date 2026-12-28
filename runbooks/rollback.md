@@ -12,7 +12,10 @@ until upgraded; only new installs and upgrades are affected.
 ## Detect
 
 - The `Tap CI` workflow fails on `main` (`brew audit`, `brew install`,
-  `hive-contribute --help`, `brew test`).
+  `hive-contribute --help`, `brew test`). On macOS this is the
+  `Install and test contribute formula on macOS` step of the `cask` job, which
+  also dry-runs the wrapper under `/bin/bash`; the Linux `formula` job can be
+  green while it is red.
 - `hive-contribute --wrapper-version` prints an unexpected `image=` digest.
 - Upstream (`hivecommons/hive`) reports the promoted image is bad.
 - `hive-contribute` misbehaves with a known-good `image=` digest: see
@@ -224,7 +227,11 @@ Impact: new installs and `brew upgrade --cask` download the bad
 `QuorumCompanion-<version>-macos-arm64.zip`. Installed copies keep working
 until upgraded.
 
-1. Detect: the `cask` job in `Tap CI` fails on a PR or on `main`. It runs on
+1. Detect: the `cask` job in `Tap CI` fails on a PR or on `main`. Open the
+   failed step first: if it is `Install and test contribute formula on macOS`,
+   the fault is in the `contribute` formula or wrapper, not the cask, so start
+   at [Detect](#detect) instead. That step is skipped when a cask step fails,
+   so `contribute` is untested on macOS until the cask is fixed. The job runs on
    a macOS runner and does `brew style`, `brew audit --cask --strict` and
    `brew fetch --cask hivecommons/hive/quorum-companion`, then installs the
    cask and validates the installed bundle with
