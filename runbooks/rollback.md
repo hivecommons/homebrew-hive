@@ -285,6 +285,17 @@ upstream` and link the bump checklist. If the upstream release itself is bad,
 do not follow that issue: comment on it with the bad version and the incident
 so nobody bumps back to it.
 
+A reverted `hotshot` pin can also come back as a pull request. The hotshot
+release workflow runs again on every upstream merge that touches
+`CHANGELOG.md` (or on manual dispatch), and while the bad version is still the
+newest released section there, it sees that the tap no longer pins it, pushes
+`hotshot-<bad-tag>` again, and `.github/workflows/hotshot-bump.yml` opens a new
+bump PR. Do not merge it. Closing it is not enough, because the next run opens
+another, and marking the GitHub Release as a pre-release does not stop it
+either: the release workflow reads `CHANGELOG.md`, not the latest release. It
+stops once upstream cuts a newer release; see upstream's
+[release rollback runbook](https://github.com/hivecommons/hotshot/blob/main/runbooks/release-rollback.md).
+
 It clears once upstream publishes a fixed release and the tap bumps to it. A
 maintainer of the upstream repository can also mark the bad release as a
 pre-release, which keeps its assets and stops it being "latest":
