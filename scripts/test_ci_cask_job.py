@@ -97,6 +97,16 @@ class CaskJobTests(unittest.TestCase):
                 f'lima {root}/ws --wrapper-dry-run',
             ])
 
+    def test_rollback_runbook_routes_a_red_contribute_step(self):
+        # The cask job also installs contribute, so a red job is not by itself
+        # a bad cask: the runbook must name the step that says which it is.
+        name = 'Install and test contribute formula on macOS'
+        self.assertIn(f'- name: {name}\n', cask_job())
+        runbook = ' '.join((ROOT / 'runbooks' / 'rollback.md').read_text().split())
+        contribute, cask = runbook.split('## Rolling back `quorum-companion`')
+        self.assertIn(name, contribute.split('## Why a plain upstream rollback')[0])
+        self.assertIn(name, cask)
+
 
 if __name__ == '__main__':
     unittest.main()
