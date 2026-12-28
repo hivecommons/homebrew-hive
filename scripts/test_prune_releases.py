@@ -4,7 +4,9 @@ from __future__ import annotations
 
 import importlib.util
 import json
+import os
 import subprocess
+import tempfile
 import unittest
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -198,6 +200,12 @@ class GhSubprocessTests(unittest.TestCase):
 
 
 class DeleteTests(unittest.TestCase):
+    def setUp(self):
+        # Keep fixture runs out of the real CI run page.
+        env = mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "", "GITHUB_STEP_SUMMARY": ""})
+        env.start()
+        self.addCleanup(env.stop)
+
     def run_main(self, releases, *flags):
         argv = ["prune", "--repo", "o/r", "--keep", "1", "--min-age-days", "14", *flags]
         with mock.patch.object(prune, "fetch_releases", return_value=releases), \
@@ -245,6 +253,31 @@ class DeleteTests(unittest.TestCase):
         self.assertIn(
             "deleted 1 of 3 prune candidates; not deleted: contribute-bbbbbbbbbbbb contribute-cccccccccccc",
             stderr,
+        )
+
+    def test_inventory_is_written_to_the_step_summary(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "summary.md"
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": str(path)}):
+                self.assertEqual(self.run_main(releases), (0, []))
+            text = path.read_text(encoding="utf-8")
+        self.assertIn("- stable: keep=1 prune-candidates=1\n", text)
+        self.assertIn("- dry run: nothing was deleted\n", text)
+
+    def test_failure_annotates_the_run(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
+                mock.patch.object(prune, "fetch_releases", return_value=releases), \
+                mock.patch.object(prune, "protected_tags", return_value=set()), \
+                mock.patch.object(prune, "delete_release", side_effect=prune.ApiError("100% boom\nmore")), \
+                mock.patch("sys.argv", ["prune", "--repo", "o/r", "--keep", "1", "--delete"]), \
+                mock.patch("builtins.print") as out:
+            self.assertEqual(prune.main(), 1)
+        self.assertIn(
+            "::warning title=Release prune failed::100%25 boom%0Amore%0A"
+            "deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb",
+            [c.args[0] for c in out.call_args_list],
         )
 
 
