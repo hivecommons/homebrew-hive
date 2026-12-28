@@ -52,7 +52,8 @@ A hotshot release does steps 1 to 3 and 5 itself: the hotshot release workflow
 pushes a `hotshot-vX.Y.Z` branch to this repository with a write deploy key
 (titled `hotshot release tap bump`), and `.github/workflows/hotshot-bump.yml`
 opens the PR for it. That workflow refuses a branch that changes anything
-other than `Formula/hotshot.rb`. Review the PR as usual; the `depends_on`
+other than `Formula/hotshot.rb`, and a failed run opens a
+`hotshot bump PR failing` issue. Review the PR as usual; the `depends_on`
 check in step 3 is still a human one. If no PR appears after a release, the
 weekly check above still opens its tracking issue, and the steps above work
 by hand.

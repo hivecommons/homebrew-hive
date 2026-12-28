@@ -87,3 +87,38 @@ jobs:
           if [ "$approved" -eq 0 ]; then
             echo "::warning::no held run appeared for ${HEAD_SHA}; if PR #${pr} shows runs awaiting approval, approve them from the PR page"
           fi
+
+  # The hotshot release run is green once the branch is pushed, so a failure
+  # here has to be reported from this side: keep one tracking issue open until
+  # a later bump run succeeds.
+  notify-failure:
+    needs: [open-pr]
+    if: always() && needs.open-pr.result != 'skipped'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      issues: write
+    steps:
+      - name: Open or update the tracking issue on failure, close it on success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.open-pr.result }}
+          BRANCH: ${{ github.ref_name }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="hotshot bump PR failing"
+          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+          if [ "$RESULT" = failure ]; then
+            body="The \`${GITHUB_WORKFLOW}\` run for \`${BRANCH}\` failed: ${RUN_URL}"
+            if [ -n "$existing" ]; then
+              gh issue comment "$existing" --body "$body"
+            else
+              gh issue create --title "$title" \
+                --body "$body"$'\n\n'"Check the failed step, then re-run it or open the PR by hand (see the hotshot checklist in Formula/README.md). This issue closes automatically when a later bump run succeeds."
+            fi
+          elif [ "$RESULT" = success ] && [ -n "$existing" ]; then
+            gh issue close "$existing" --comment "Bump run for ${BRANCH} succeeded: ${RUN_URL}"
+          fi
