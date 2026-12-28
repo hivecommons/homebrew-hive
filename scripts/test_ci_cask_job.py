@@ -1,4 +1,4 @@
-"""Run the Tap CI cask job's script against stub brew and ruby commands."""
+"""Run the Tap CI cask job's scripts against stub brew and ruby commands."""
 
 import os
 from pathlib import Path
@@ -11,9 +11,16 @@ import unittest
 ROOT = Path(__file__).resolve().parent.parent
 
 
-def cask_script():
+def cask_job():
     text = (ROOT / '.github' / 'workflows' / 'ci.yml').read_text()
-    job = re.search(r'(?ms)^  cask:\n(.*?)(?=^  \S|\Z)', text).group(1)
+    return re.search(r'(?ms)^  cask:\n(.*?)(?=^  \S|\Z)', text).group(1)
+
+
+def cask_script(step=''):
+    """Return the first `run: |` script at or after the named step."""
+    job = cask_job()
+    if step:
+        job = job[job.index(f'- name: {step}\n'):]
     # [^\n]* not .* : with re.S a greedy .* would run past the step's last
     # line and swallow every later `run: |` step in the job (#502).
     script = re.search(r'(?m)^        run: \|\n((?:^          [^\n]*\n|^[ \t]*\n)+)', job).group(1)
@@ -61,6 +68,34 @@ class CaskJobTests(unittest.TestCase):
         result, calls = self.run_job(['alpha', 'beta'], fail_fetch='hivecommons/hive/alpha')
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('brew audit --cask --strict hivecommons/hive/beta', calls)
+
+    def test_macos_job_installs_tests_and_dry_runs_contribute(self):
+        self.assertIn('runs-on: macos-latest', cask_job())
+        script = cask_script('Install and test contribute formula on macOS')
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            bin_dir = root / 'bin'
+            bin_dir.mkdir()
+            calls = root / 'calls'
+            (bin_dir / 'brew').write_text(textwrap.dedent('''\
+                #!/usr/bin/env bash
+                if [ "$1" = --prefix ]; then echo "$PREFIX"; exit 0; fi
+                echo "brew $*" >> "$CALLS"
+                '''))
+            (bin_dir / 'brew').chmod(0o755)
+            (bin_dir / 'hive-contribute').write_text(
+                'echo "$HIVE_CONTRIBUTE_RUNTIME $HIVE_WORKSPACE_DIR $*" >> "$CALLS"\n')
+            env = dict(os.environ, PATH=f'{bin_dir}:{os.environ["PATH"]}',
+                       CALLS=str(calls), PREFIX=str(root), RUNNER_TEMP=str(root))
+            result = subprocess.run(['bash', '-c', script], cwd=root, env=env,
+                                    capture_output=True, text=True)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(calls.read_text().splitlines(), [
+                'brew install --build-from-source hivecommons/hive/contribute',
+                'brew test hivecommons/hive/contribute',
+                f'auto {root}/ws --wrapper-dry-run',
+                f'lima {root}/ws --wrapper-dry-run',
+            ])
 
 
 if __name__ == '__main__':
