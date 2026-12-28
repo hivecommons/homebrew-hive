@@ -21,6 +21,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -142,6 +143,25 @@ def delete_release(repo: str, tag: str) -> None:
         raise ApiError(f"gh release delete {tag} failed: {proc.stderr.strip()}")
 
 
+def surface_failure(message: str) -> None:
+    """Annotate the Actions run: the prune step is continue-on-error, so its job stays green."""
+    if os.environ.get("GITHUB_ACTIONS") == "true":
+        escaped = message.replace("%", "%25").replace("\r", "%0D").replace("\n", "%0A")
+        print(f"::warning title=Release prune failed::{escaped}")
+
+
+def write_summary(lines: list[str]) -> None:
+    """Put the inventory on the run page as well as in the step log."""
+    path = os.environ.get("GITHUB_STEP_SUMMARY")
+    if not path:
+        return
+    try:
+        with open(path, "a", encoding="utf-8") as summary:
+            summary.write("### Contribute release prune\n\n" + "".join(f"- {line}\n" for line in lines))
+    except OSError as exc:
+        print(f"warning: could not write the step summary: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True)
@@ -150,6 +170,7 @@ def main() -> int:
     parser.add_argument("--protect-tag", action="append", default=[])
     parser.add_argument("--delete", action="store_true", help="delete the candidates instead of only listing them")
     args = parser.parse_args()
+    progress = ""
     try:
         releases = fetch_releases(args.repo)
         protected = protected_tags(args.repo, args.protect_tag)
@@ -162,19 +183,25 @@ def main() -> int:
                 except ApiError:
                     # The step is continue-on-error and the summary below is skipped, so say what is left.
                     remaining = " ".join(pending[done:])
-                    print(f"deleted {done} of {len(pending)} prune candidates; not deleted: {remaining}", file=sys.stderr)
+                    progress = f"deleted {done} of {len(pending)} prune candidates; not deleted: {remaining}"
+                    print(progress, file=sys.stderr)
                     raise
                 print(f"deleted {tag}")
     except (ApiError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
+        surface_failure("\n".join(filter(None, [str(exc), progress])))
         return 1
+    summary = []
     for channel, data in report.items():
-        print(f"{channel}: keep={len(data['kept'])} prune-candidates={len(data['candidates'])}")
+        summary.append(f"{channel}: keep={len(data['kept'])} prune-candidates={len(data['candidates'])}")
+        print(summary[-1])
         if not args.delete:
             for tag in data["candidates"]:
                 print(f"  would delete {tag}")
     if not args.delete:
-        print("dry run: nothing was deleted")
+        summary.append("dry run: nothing was deleted")
+        print(summary[-1])
+    write_summary(summary)
     return 0
 
 
