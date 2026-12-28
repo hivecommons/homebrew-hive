@@ -204,6 +204,10 @@ copies keep working until upgraded.
    brew reinstall hivecommons/hive/hotshot
    ```
 
+After the revert merges, do not merge a new `hotshot: bump to <bad-tag>` PR:
+upstream's release automation can propose the bad version again. See
+[While a hand-maintained rollback is in place](#while-a-hand-maintained-rollback-is-in-place).
+
 If the bad tag is upstream's fault, fix or re-tag upstream and bump forward
 using the checklist in [`Formula/README.md`](../Formula/README.md#hand-maintained-formulae-hotshotrb-cruxrb).
 Record the incident with [postmortem-template.md](postmortem-template.md).
@@ -292,3 +296,18 @@ pre-release, which keeps its assets and stops it being "latest":
 ```sh
 gh release edit <bad-tag> --repo hivecommons/<name> --prerelease
 ```
+
+For `hotshot`, the pre-release flag does not stop the bad version from being
+proposed again. Upstream's `release.yml` runs on every push to its `main` that
+touches `CHANGELOG.md`, and on manual dispatch. It takes the newest released
+version from `CHANGELOG.md`, not from GitHub Releases. If the formula on this
+tap's `main` does not pin that version, which is the case after a revert, it
+pushes the `hotshot-<bad-tag>` branch again, and `hotshot-bump.yml` here opens
+a bump PR and approves its CI runs.
+
+Do not merge that PR, even if its checks are green; comment on it with the
+incident. Closing it lasts only until the next such upstream run, which opens
+another. This stops once upstream cuts a newer release: the automation then
+proposes that version instead, and any PR still open for the bad one can be
+closed. See upstream's
+[rollback runbook](https://github.com/hivecommons/hotshot/blob/main/runbooks/release-rollback.md).
