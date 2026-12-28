@@ -15,7 +15,8 @@ is cancelled rather than failed and notify-failure then writes nothing while
 every run times out (#523). Each step is a hand-copied shell
 block with the same five-way decision (create / comment / close / leave
 alone / leave alone), and a copy that drifts fails silently: nobody is
-watching a scheduled run's log. These tests pull each step's exact shell out
+watching a scheduled run's log. hotshot-bump.yml has the same kind of job for
+its push-triggered runs, where any later success closes the issue. These tests pull each step's exact shell out
 of its workflow, stub `gh` with fixture-backed responses that still run the
 workflow's own --jq filters, and check which GitHub write each outcome makes.
 """
@@ -145,6 +146,8 @@ class TrackingIssueStepBase(unittest.TestCase):
     workflow = ""
     step = ""
     title = ""
+    # Where a newly created issue must send its reader.
+    runbook = "runbooks/"
 
     def setUp(self):
         if not self.workflow:
@@ -217,7 +220,7 @@ class TrackingIssueContract(TrackingIssueStepBase):
         call = self.assert_only_write("issue create")
         self.assertEqual(call.flag("--title"), self.title)
         self.assertIn(RUN_URL, call.flag("--body"))
-        self.assertIn("runbooks/", call.flag("--body"), "the issue must point at its runbook")
+        self.assertIn(self.runbook, call.flag("--body"), "the issue must point at its runbook")
 
     def test_failure_with_an_open_issue_comments_instead_of_duplicating(self):
         self.existing_issue(31)
@@ -315,6 +318,29 @@ class UpstreamNotifyFailureBase(NotifyFailureBase):
         call = self.assert_only_write("issue comment")
         self.assertEqual(call.argv[2], "31")
         self.assertIn("check-upstream: failure", call.flag("--body"))
+
+
+class HotshotBumpNotifyFailureTests(TrackingIssueContract):
+    """hotshot-bump.yml runs on branch pushes only, so any later success closes."""
+
+    workflow = "hotshot-bump.yml"
+    step = NOTIFY_STEP
+    title = "hotshot bump PR failing"
+    runbook = "Formula/README.md"
+    branch = "hotshot-v1.2.3"
+
+    def failing(self, event: str = "push") -> None:
+        self.run_step("push", RESULT="failure", BRANCH=self.branch)
+        for call in self.writes():
+            self.assertIn(self.branch, call.flag("--body"))
+
+    def succeeding(self, event: str = "push") -> None:
+        self.run_step("push", RESULT="success", BRANCH=self.branch)
+
+    def test_cancelled_result_writes_nothing(self):
+        self.existing_issue(31)
+        self.run_step("push", RESULT="cancelled", BRANCH=self.branch)
+        self.assert_no_write()
 
 
 class CruxNotifyFailureTests(UpstreamNotifyFailureBase):

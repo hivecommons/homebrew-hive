@@ -64,7 +64,7 @@ SLEEP_STUB = "#!/usr/bin/env bash\necho \"sleep $*\" >>\"$GH_STUB_DIR/calls.log\
 
 
 def step() -> str:
-    match = re.search(rf"- name: {re.escape(STEP_NAME)}\n(.*)\Z", WORKFLOW.read_text(), re.S)
+    match = re.search(rf"- name: {re.escape(STEP_NAME)}\n(.*?)(?=^  [#\w]|\Z)", WORKFLOW.read_text(), re.S | re.M)
     if not match:
         raise AssertionError("bump step not found in hotshot-bump.yml")
     return match.group(1)
