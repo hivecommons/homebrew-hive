@@ -87,6 +87,24 @@ jobs:
           brew install --cask hivecommons/hive/quorum-companion
           ./scripts/validate-quorum-companion-bundle.sh "/Applications/Quorum Companion.app"
 
+      # The tap offers contribute on macOS too. This installs the committed
+      # formula, using the tap added by "Audit casks" above (#545).
+      - name: Install and test contribute formula on macOS
+        if: ${{ hashFiles('Formula/contribute.rb') != '' }}
+        run: |
+          set -euo pipefail
+          brew install --build-from-source hivecommons/hive/contribute
+          brew test hivecommons/hive/contribute
+          # Run the wrapper under the bash 3.2 that macOS ships, not a newer
+          # bash on PATH. The dry run starts nothing and needs no engine; the
+          # lima plan also builds the Apptainer bind list.
+          mkdir -p "$RUNNER_TEMP/ws"
+          wrapper="$(brew --prefix)/bin/hive-contribute"
+          for runtime in auto lima; do
+            HIVE_CONTRIBUTE_RUNTIME="$runtime" HIVE_WORKSPACE_DIR="$RUNNER_TEMP/ws" \
+              /bin/bash "$wrapper" --wrapper-dry-run
+          done
+
   tests:
     runs-on: ubuntu-latest
     timeout-minutes: 15
