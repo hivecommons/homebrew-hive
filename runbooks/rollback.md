@@ -221,7 +221,8 @@ URLs still return 200.
 
 ## Rolling back `quorum-companion` (hand-maintained cask)
 
-`Casks/quorum-companion.rb` is the only cask in the tap. Like `hotshot` and
+`Casks/quorum-companion.rb` is the macOS cask of the tap (for the Linux one, see
+[Bumping the `forager` cask](../Formula/README.md#bumping-the-forager-cask)). Like `hotshot` and
 `crux` it is not generated, so Options A and B above do not apply. A bad
 cask is a bad `version`/`sha256` bump merged to `main`, or an upstream release
 whose app bundle is broken. `url` is derived from `version`, so a bump changes
