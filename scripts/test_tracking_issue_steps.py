@@ -15,8 +15,8 @@ is cancelled rather than failed and notify-failure then writes nothing while
 every run times out (#523). Each step is a hand-copied shell
 block with the same five-way decision (create / comment / close / leave
 alone / leave alone), and a copy that drifts fails silently: nobody is
-watching a scheduled run's log. hotshot-bump.yml and forager-bump.yml have the same kind of job
-for their push-triggered runs, where any later success closes the issue. These tests pull each step's exact shell out
+watching a scheduled run's log. hotshot-bump.yml has the same kind of job for
+its push-triggered runs, where any later success closes the issue. These tests pull each step's exact shell out
 of its workflow, stub `gh` with fixture-backed responses that still run the
 workflow's own --jq filters, and check which GitHub write each outcome makes.
 """
@@ -341,14 +341,6 @@ class HotshotBumpNotifyFailureTests(TrackingIssueContract):
         self.existing_issue(31)
         self.run_step("push", RESULT="cancelled", BRANCH=self.branch)
         self.assert_no_write()
-
-
-class ForagerBumpNotifyFailureTests(HotshotBumpNotifyFailureTests):
-    """forager-bump.yml is the same job for the forager cask."""
-
-    workflow = "forager-bump.yml"
-    title = "forager bump PR failing"
-    branch = "forager-v1.2.3-rc1"
 
 
 class CruxNotifyFailureTests(UpstreamNotifyFailureBase):
