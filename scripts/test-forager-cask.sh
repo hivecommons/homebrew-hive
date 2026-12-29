@@ -13,13 +13,15 @@ app=io.github.hivecommons.Forager
 start_seconds=90
 settle_seconds=5
 
-# The app reports X.Y.Z without the suffix of a pre-release tag.
-info=$(flatpak info --user "$app")
-grep -qE "^ *Version: ${version%%-*}\$" <<<"$info" || {
-  echo "installed Forager is not ${version%%-*}:" >&2
-  echo "$info" >&2
+# The first release in the app's own metainfo is its version, X.Y.Z without the
+# suffix of a pre-release tag. `flatpak info` shows none for v0.1.0-rc1.
+files=$(flatpak info --user --show-location "$app")/files/share
+metainfo=$(find "$files/metainfo" "$files/appdata" -name "$app.*.xml" 2>/dev/null | head -n 1)
+installed=$(grep -o -m 1 '<release version="[^"]*"' "${metainfo:?no metainfo in $files}" | cut -d '"' -f 2)
+if [ "$installed" != "${version%%-*}" ]; then
+  echo "installed Forager is '$installed', the cask pins $version" >&2
   exit 1
-}
+fi
 
 log=$(mktemp)
 stop() {
