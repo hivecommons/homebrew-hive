@@ -347,8 +347,7 @@ jobs:
           git checkout -b "$branch"
           git add "Formula/${FORMULA}.rb"
           git commit -s -m "🌱 tap: generate ${CHANNEL} contribute formula" \
-            -m "Image digest: ${DIGEST}" \
-            -m "Co-authored-by: Copilot <223556219+Copilot@users.noreply.github.com>"
+            -m "Image digest: ${DIGEST}"
           git push --force origin "$branch"
           title="✨ tap: generated ${FORMULA} formula ${TAG}"
           body=$(printf 'Generated Formula/%s.rb for %s.\n\nImage digest: %s\nRelease: %s' "$FORMULA" "$TAG" "$DIGEST" "${{ steps.release.outputs.url }}")
