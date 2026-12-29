@@ -12,7 +12,6 @@ must live here. Ownership is therefore split **per file**, not per directory:
 | `hotshot.rb` | hand-maintained | Edited by pull request. Builds [hivecommons/hotshot](https://github.com/hivecommons/hotshot) from its tagged source tarball. |
 | `crux.rb` | hand-maintained | Edited by pull request. Installs the prebuilt `crux` binary from a [hivecommons/crux](https://github.com/hivecommons/crux) GitHub release (darwin/linux × arm64/amd64). |
 | `../Casks/quorum-companion.rb` | hand-maintained | Not a formula: casks live in `Casks/`. Edited by pull request. Installs the prebuilt macOS app zip from a [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion) GitHub release. See [Bumping the cask](#bumping-the-quorum-companion-cask). |
-| `../Casks/forager.rb` | hand-maintained | Not a formula: casks live in `Casks/`. Linux only. Installs the Flatpak bundle from a [hivecommons/forager](https://github.com/hivecommons/forager) GitHub release. See [Bumping the forager cask](#bumping-the-forager-cask). |
 | `README.md` | hand-maintained | This file. |
 
 The generator writes only `Formula/<formula>.rb` for the channel it is
@@ -100,34 +99,3 @@ and opens a `quorum-companion cask behind upstream` issue when a newer release e
    `scripts/validate-quorum-companion-bundle.sh` on the installed app
    bundle, so a broken or repacked archive fails the PR even when its
    checksum matches (#502).
-
-## Bumping the `forager` cask
-
-Forager is released only as Flatpak bundles, so `Casks/forager.rb` downloads
-the bundle for the computer's architecture and hands it to the system's
-`flatpak`, for the current user. A formula cannot do that: Homebrew runs a
-formula's install steps in a sandbox that cannot write to the user's Flatpak
-installation.
-
-A forager release proposes the bump itself: its release workflow pushes a
-`forager-vX.Y.Z` branch (with the tag's suffix for a pre-release) to this
-repository with a write deploy key (titled `forager release tap bump`), and
-`.github/workflows/forager-bump.yml` opens the PR for it. That workflow refuses
-a branch that changes anything other than `Casks/forager.rb`, and a failed run
-opens a `forager bump PR failing` issue. Once the cask pins a final release,
-pre-release tags are no longer proposed.
-
-To bump it by hand:
-
-1. Confirm the tag and GitHub Release exist at hivecommons/forager and carry
-   `Forager-x86_64.flatpak` and `Forager-aarch64.flatpak`.
-2. Read the two checksums from the release's `.sha256` files:
-   `curl -sL https://github.com/hivecommons/forager/releases/download/vX.Y.Z/Forager-x86_64.flatpak.sha256`
-   and the same for `aarch64`.
-3. Update `version` (without the `v`), `arm64_linux:` (aarch64) and
-   `x86_64_linux:` in `Casks/forager.rb`.
-4. Open a PR. `.github/workflows/forager.yml` installs the cask on Linux on
-   both architectures, starts the app, reinstalls and uninstalls it; `Tap CI`
-   styles and audits it. To undo a bad bump, revert it in a PR; people who
-   already have it run `brew update` and
-   `brew reinstall --cask hivecommons/hive/forager`.

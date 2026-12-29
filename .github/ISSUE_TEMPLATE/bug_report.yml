@@ -1,5 +1,5 @@
 name: Bug report
-description: Report a problem installing a formula or cask from this tap (contribute, hotshot, crux, quorum-companion or forager) or running hive-contribute
+description: Report a problem installing a formula or cask from this tap (contribute, hotshot, crux or quorum-companion) or running hive-contribute
 title: "bug: "
 labels: ["bug"]
 body:
@@ -12,14 +12,13 @@ body:
         including logs and `env` output. For security vulnerabilities, follow
         [SECURITY.md](https://github.com/hivecommons/.github/blob/main/SECURITY.md) instead of filing an issue.
 
-        This repo owns the formulae, the `quorum-companion` and `forager` casks, the `hive-contribute` wrapper and the SIF
+        This repo owns the formulae, the `quorum-companion` cask, the `hive-contribute` wrapper and the SIF
         conversion. Problems in the contributor relay itself (task handling, registration, backend CLIs)
-        belong in [hivecommons/hive](https://github.com/hivecommons/hive/issues). If `hotshot`, `crux`,
-        Quorum Companion or Forager installs fine but the program misbehaves, report it upstream:
+        belong in [hivecommons/hive](https://github.com/hivecommons/hive/issues). If `hotshot`, `crux` or
+        Quorum Companion installs fine but the program misbehaves, report it upstream:
         [hivecommons/hotshot](https://github.com/hivecommons/hotshot/issues/new/choose) for hotshot,
         [hivecommons/hive](https://github.com/hivecommons/hive/issues/new/choose) for crux,
-        [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion/issues/new/choose) for Quorum Companion,
-        [hivecommons/forager](https://github.com/hivecommons/forager/issues/new/choose) for Forager.
+        [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion/issues/new/choose) for Quorum Companion.
   - type: dropdown
     id: formula
     attributes:
@@ -29,7 +28,6 @@ body:
         - hotshot
         - crux
         - quorum-companion (cask)
-        - forager (cask)
     validations:
       required: true
   - type: dropdown

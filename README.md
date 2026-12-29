@@ -37,14 +37,6 @@ once under System Settings, Privacy & Security, Open Anyway):
 brew install --cask hivecommons/hive/quorum-companion
 ```
 
-and, as a cask for Linux, [Forager](https://github.com/hivecommons/forager),
-the desktop app that lends your AI subscription to an open source project
-(a pre-release so far; your system needs Flatpak):
-
-```sh
-brew install --cask hivecommons/hive/forager
-```
-
 The contribute formula exists so that contributing to a Hive does not require cloning a repository
 first. The formula wraps the published `ghcr.io/hivecommons/hive-contributor`
 container image, converted to a self-contained [Apptainer](https://apptainer.org)
@@ -96,7 +88,6 @@ and ownership is tracked per file in [`Formula/README.md`](Formula/README.md):
 | `hotshot` | `hotshot` | `swift build -c release` of the tagged [hivecommons/hotshot](https://github.com/hivecommons/hotshot) tarball (macOS 13+, Xcode 15+) | pull requests |
 | `crux` | `crux` | prebuilt release binaries from [hivecommons/crux](https://github.com/hivecommons/crux) (darwin/linux × arm64/amd64) | pull requests |
 | `quorum-companion` (cask, in `Casks/`) | `Quorum Companion.app` | prebuilt arm64 macOS zip from [hivecommons/quorum-companion](https://github.com/hivecommons/quorum-companion) releases | pull requests |
-| `forager` (cask, in `Casks/`) | the Forager app, as a Flatpak of your user | prebuilt Flatpak bundles from [hivecommons/forager](https://github.com/hivecommons/forager) releases (Linux, arm64/amd64) | pull requests |
 
 The generator writes and stages only `Formula/<formula>.rb` for the channel it
 converts, and `convert.yml` fails if a run modifies any other file under
