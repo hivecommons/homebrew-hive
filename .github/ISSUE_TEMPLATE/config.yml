@@ -12,6 +12,9 @@ contact_links:
   - name: Quorum Companion app bugs and features
     url: https://github.com/hivecommons/quorum-companion/issues/new/choose
     about: If the Quorum Companion cask installs but the app misbehaves, report it in hivecommons/quorum-companion. Use the bug form here for brew install --cask failures.
+  - name: Forager app bugs and features
+    url: https://github.com/hivecommons/forager/issues/new/choose
+    about: If the Forager cask installs but the app misbehaves, report it in hivecommons/forager. Use the bug form here for brew install --cask failures.
   - name: crux runtime bugs and features
     url: https://github.com/hivecommons/hive/issues/new/choose
     about: Crux's code is developed in hivecommons/hive. Report runtime problems there; use the bug form here for brew install/test failures.
