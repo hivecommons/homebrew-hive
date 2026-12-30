@@ -371,6 +371,8 @@ class TrackingIssueTests(unittest.TestCase):
         self.assertIn("- stable: keep=1 prune-candidates=2", body)
         self.assertIn("- candidate: keep=1 prune-candidates=0", body)
         self.assertIn('CONTRIBUTE_RELEASE_PRUNE is not "true"', body)
+        self.assertIn("finds nothing to prune or finishes deleting the backlog", body)
+        self.assertIn("See runbooks/rollback.md.", body)
         self.assertIn(f"Run: {self.URL}", body)
 
     def test_dry_run_backlog_comments_on_the_open_issue(self):
@@ -423,6 +425,7 @@ class TrackingIssueTests(unittest.TestCase):
         self.assertIn("could not be measured", body)
         self.assertIn("boom", body)
         self.assertIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
+        self.assertIn("See runbooks/rollback.md.", body)
 
     def test_a_prune_failure_comments_on_the_open_issue(self):
         code, _ = self.run_main(None, fetch_error=prune.ApiError("boom"), open_issue="31")
@@ -445,6 +448,11 @@ class TrackingIssueTests(unittest.TestCase):
         self.assertIn('CONTRIBUTE_RELEASE_PRUNE is "true"', body)
         self.assertIn("deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb", body)
         self.assertIn("planned again by the next publishing run", body)
+        # A successful deleting run closes the issue in the same run, not only
+        # once a later run finds no candidates.
+        self.assertIn("finishes deleting the remaining candidates or finds nothing to prune", body)
+        self.assertNotIn("finds no prune candidates", body)
+        self.assertIn("See runbooks/rollback.md.", body)
         self.assertNotIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
 
     def test_a_delete_failure_reports_what_is_left_on_the_issue(self):

@@ -231,8 +231,8 @@ def track_retention(args, report: dict | None, error: str | None = None) -> None
                 )
                 guidance = (
                     "The candidates this run did not reach are planned again by the next "
-                    "publishing run. This issue closes automatically when a run finds no "
-                    "prune candidates."
+                    "publishing run. This issue closes automatically when a run finishes "
+                    "deleting the remaining candidates or finds nothing to prune."
                 )
             else:
                 head = (
@@ -242,13 +242,13 @@ def track_retention(args, report: dict | None, error: str | None = None) -> None
                 guidance = (
                     'Set the repository variable CONTRIBUTE_RELEASE_PRUNE to "true" to enact '
                     "the retention policy agreed in #224, or record a maintainer decision to "
-                    "keep releases unbounded. This issue closes automatically when a prune "
-                    "run finds no candidates."
+                    "keep releases unbounded. This issue closes automatically when a run "
+                    "finds nothing to prune or finishes deleting the backlog."
                 )
             if existing:
                 gh_cli("issue", "comment", existing, "--repo", args.repo, "--body", f"{head}{run}")
             else:
-                body = f"{head}\n\n{guidance}{run}"
+                body = f"{head}\n\n{guidance} See runbooks/rollback.md.{run}"
                 gh_cli("issue", "create", "--repo", args.repo, "--title", TRACKING_TITLE, "--body", body)
             return
         total = sum(len(data["candidates"]) for data in report.values())
@@ -283,7 +283,8 @@ def track_retention(args, report: dict | None, error: str | None = None) -> None
                 'The repository variable CONTRIBUTE_RELEASE_PRUNE is not "true", so nothing was '
                 'deleted. Set it to "true" to enact the retention policy agreed in #224, or '
                 "record a maintainer decision to keep releases unbounded. This issue closes "
-                f"automatically when a run finds no prune candidates.{run}"
+                "automatically when a run finds nothing to prune or finishes deleting the "
+                f"backlog.\n\nSee runbooks/rollback.md.{run}"
             )
             gh_cli("issue", "create", "--repo", args.repo, "--title", TRACKING_TITLE, "--body", body)
     except ApiError as exc:
