@@ -9,7 +9,9 @@ name: convert freshness
 # notify-failure quiet while the formula goes stale (#523). The weekly drift
 # workflows (crux.yml, hotshot.yml, quorum-companion.yml) get both checks on a
 # 14-day window: their notify-failure jobs stay quiet when a schedule is
-# disabled (#501) and when a job times out and is cancelled.
+# disabled (#501) and when a job times out and is cancelled. Each check is
+# fault-isolated, and the sweep reports its own failure through a
+# "Convert freshness check failing" issue (#564).
 on:
   schedule:
     - cron: "43 7 * * *"
@@ -43,13 +45,17 @@ jobs:
           }
           # One staleness check per scheduled workflow:
           # <workflow> <tracking-issue title> <max age in seconds> <runbook> [success max age in seconds]
+          # Every gh call returns 1 on failure, and each check runs under
+          # `if !` below: this sweep is the only detector for the four
+          # workflows, so one failing gh call must fail only its own check,
+          # never the remaining checks (#564).
           check_workflow() {
             local workflow="$1" title="$2" max_age="$3" runbook="$4" success_max_age="${5:-}"
             local existing latest age detail body latest_success success_age
             existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-              --jq "[.[] | select(.title == \"$title\")][0].number // empty")
+              --jq "[.[] | select(.title == \"$title\")][0].number // empty") || return 1
             latest=$(gh run list --workflow "$workflow" --event schedule --limit 1 \
-              --json createdAt,conclusion --jq '.[0].createdAt // empty')
+              --json createdAt,conclusion --jq '.[0].createdAt // empty') || return 1
             age=-1
             if [ -n "$latest" ]; then
               age=$(( $(date +%s) - $(date -d "$latest" +%s) ))
@@ -68,7 +74,7 @@ jobs:
               # A single cancelled run stays quiet too: the last success must
               # be older than the window, which takes more than one miss.
               latest_success=$(gh run list --workflow "$workflow" --event schedule --status success --limit 1 \
-                --json createdAt --jq '.[0].createdAt // empty')
+                --json createdAt --jq '.[0].createdAt // empty') || return 1
               success_age=-1
               if [ -n "$latest_success" ]; then
                 success_age=$(( $(date +%s) - $(date -d "$latest_success" +%s) ))
@@ -84,16 +90,49 @@ jobs:
             if [ -n "$detail" ]; then
               body="${detail} Checked by ${RUN_URL}"
               if [ -n "$existing" ]; then
-                gh issue comment "$existing" --body "$body"
+                gh issue comment "$existing" --body "$body" || return 1
               else
                 gh issue create --title "$title" \
-                  --body "$body"$'\n\n'"See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run."
+                  --body "$body"$'\n\n'"See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run." || return 1
               fi
             elif [ -n "$existing" ]; then
-              gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}"
+              gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}" || return 1
             fi
           }
-          check_workflow convert.yml "Convert pipeline stale" "$MAX_AGE_SECONDS" runbooks/convert-stalled.md "$MAX_AGE_SECONDS"
-          check_workflow crux.yml "crux formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"
-          check_workflow hotshot.yml "hotshot formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"
-          check_workflow quorum-companion.yml "quorum-companion cask stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"
+          # Fault-isolated: a check that errored is recorded here and the run
+          # still turns red at the end, but the other checks execute (#564).
+          declare -a failed=()
+          if ! check_workflow convert.yml "Convert pipeline stale" "$MAX_AGE_SECONDS" runbooks/convert-stalled.md "$MAX_AGE_SECONDS"; then
+            failed+=("convert.yml")
+          fi
+          if ! check_workflow crux.yml "crux formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
+            failed+=("crux.yml")
+          fi
+          if ! check_workflow hotshot.yml "hotshot formula stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
+            failed+=("hotshot.yml")
+          fi
+          if ! check_workflow quorum-companion.yml "quorum-companion cask stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
+            failed+=("quorum-companion.yml")
+          fi
+          # The sweep is itself the only detector, so its own failure must be
+          # visible too: when a check errored, open or update a tracking issue
+          # for the sweep through the same one-issue pattern, then exit red.
+          # The issue mechanism is what failed, so this report is best effort;
+          # a clean sweep closes the issue and exits green.
+          sweep_title="Convert freshness check failing"
+          sweep_issue=$(gh issue list --state open --search "\"$sweep_title\" in:title" --json number,title \
+            --jq "[.[] | select(.title == \"$sweep_title\")][0].number // empty") || exit 1
+          if [ "${#failed[@]}" -gt 0 ]; then
+            printf -v failed_list '%s, ' "${failed[@]}"
+            sweep_body="Failed checks: ${failed_list%, }. The daily freshness sweep could not verify those workflows; see the failed step's log. Checked by ${RUN_URL}"
+            if [ -n "$sweep_issue" ]; then
+              gh issue comment "$sweep_issue" --body "$sweep_body" || exit 1
+            else
+              gh issue create --title "$sweep_title" \
+                --body "$sweep_body"$'\n\n'"This issue closes automatically when a daily sweep completes all four checks again." || exit 1
+            fi
+            exit 1
+          fi
+          if [ -n "$sweep_issue" ]; then
+            gh issue close "$sweep_issue" --comment "All four checks completed in this sweep: ${RUN_URL}" || exit 1
+          fi

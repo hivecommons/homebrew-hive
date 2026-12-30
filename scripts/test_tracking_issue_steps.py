@@ -12,7 +12,10 @@ convert.yml schedule itself going quiet and for the weekly drift workflows
 disabled the same way. For convert.yml the freshness check also requires a
 recent successful scheduled run, because a job that hits its timeout-minutes
 is cancelled rather than failed and notify-failure then writes nothing while
-every run times out (#523). Each step is a hand-copied shell
+every run times out (#523). The freshness sweep also fault-isolates its four
+checks and reports its own failure through a "Convert freshness check failing"
+issue, because it is the only detector for those workflows and a single failed
+gh call used to abort it silently (#564). Each step is a hand-copied shell
 block with the same five-way decision (create / comment / close / leave
 alone / leave alone), and a copy that drifts fails silently: nobody is
 watching a scheduled run's log. hotshot-bump.yml has the same kind of job for
@@ -77,6 +80,10 @@ case "${1:-} ${2:-}" in
     done
     file="$GH_STUB_DIR/$fixture"
     [[ -e "$file" ]] || { echo "stub gh: no fixture $fixture" >&2; exit 99; }
+    # A fail-<fixture> marker simulates a gh error (rate limit, 5xx, network)
+    # for just that read, so a test can fail one check's call and assert the
+    # rest of the sweep still runs (#564).
+    [[ -e "$GH_STUB_DIR/fail-$fixture" ]] && { echo "stub gh: simulated failure on $fixture" >&2; exit 1; }
     jq -r "$filter" "$file" ;;
   "release view")
     filter=""
@@ -91,7 +98,10 @@ case "${1:-} ${2:-}" in
     file="$GH_STUB_DIR/release.json"
     [[ -e "$file" ]] || { echo "stub gh: no fixture release.json" >&2; exit 99; }
     jq -r "$filter" "$file" ;;
-  "issue comment"|"issue create"|"issue close") exit 0 ;;
+  "issue comment")
+    [[ -e "$GH_STUB_DIR/fail-issue-comment" ]] && { echo "stub gh: simulated failure on issue comment" >&2; exit 1; }
+    exit 0 ;;
+  "issue create"|"issue close") exit 0 ;;
   *) echo "stub gh: unexpected subcommand: $*" >&2; exit 98 ;;
 esac
 """
@@ -657,6 +667,97 @@ class HotshotFreshnessTests(WeeklyFreshnessBase):
 class QuorumCompanionFreshnessTests(WeeklyFreshnessBase):
     workflow_file = "quorum-companion.yml"
     title = "quorum-companion cask stale"
+
+
+class ConvertFreshnessSweepFailureTests(FreshnessBase):
+    """A gh call failing mid-sweep must not abort the remaining checks (#564).
+
+    The sweep is the only detector for the four scheduled workflows, so its own
+    error path has to be observable: the check that errored is named in a
+    "Convert freshness check failing" tracking issue, the checks after it still
+    make their writes, and the run exits non-zero. The issue is what the
+    mechanism itself opens, so its create/comment/close lifecycle follows the
+    same one-issue pattern as the staleness issues.
+    """
+
+    sweep_title = "Convert freshness check failing"
+
+    def fail_read(self, fixture: str) -> None:
+        """Simulate a gh error (rate limit, 5xx, network) on one read."""
+        (self.stub_dir / f"fail-{fixture}").write_text("")
+
+    def fail_run_list(self, workflow: str) -> None:
+        """Make `gh run list --workflow <workflow>` fail for one check only.
+
+        The per-workflow fixture must exist for the stub to resolve it, so the
+        run is recorded as fresh before the failure marker claims the read.
+        """
+        self.latest_run(timedelta(hours=1), workflow=workflow)
+        self.fail_read(f"runs-{workflow}.json")
+
+    def all_fresh(self) -> None:
+        for workflow in CHECKED_WORKFLOWS:
+            self.latest_run(timedelta(hours=1), workflow=workflow)
+
+    def test_failed_read_reports_and_keeps_the_later_checks_running(self):
+        """The first check's gh call fails; the other three still run and report."""
+        self.fail_run_list("convert.yml")
+        self.latest_run(timedelta(days=15), workflow="crux.yml")
+        self.latest_run(timedelta(hours=1), workflow="hotshot.yml")
+        self.latest_run(timedelta(hours=1), workflow="quorum-companion.yml")
+        proc = self.run_step(check=False)
+        self.assertNotEqual(proc.returncode, 0, "a failed check must leave the run red")
+        creates = [w for w in self.writes() if w.action == "issue create"]
+        self.assertEqual(
+            [w.flag("--title") for w in creates],
+            ["crux formula stale", self.sweep_title],
+            "crux.yml is still checked after convert.yml's read failed, and the sweep reports itself",
+        )
+        self.assertIn("convert.yml", creates[1].flag("--body"))
+        self.assertIn(RUN_URL, creates[1].flag("--body"))
+
+    def test_failed_read_comments_on_an_open_sweep_issue(self):
+        self.fail_run_list("convert.yml")
+        self.fixture("issues.json", [{"number": 41, "title": self.sweep_title}])
+        for workflow in ("crux.yml", "hotshot.yml", "quorum-companion.yml"):
+            self.latest_run(timedelta(hours=1), workflow=workflow)
+        proc = self.run_step(check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        call = self.assert_only_write("issue comment")
+        self.assertEqual(call.argv[2], "41")
+        self.assertIn("convert.yml", call.flag("--body"))
+
+    def test_failed_write_mid_report_keeps_the_later_checks_running(self):
+        """A comment failing on hotshot.yml's stale issue must not stop quorum-companion.yml."""
+        self.latest_run(timedelta(hours=1))
+        self.latest_run(timedelta(hours=1), workflow="crux.yml")
+        self.latest_run(timedelta(days=15), workflow="hotshot.yml")
+        self.latest_run(timedelta(days=15), workflow="quorum-companion.yml")
+        self.fixture("issues.json", [{"number": 7, "title": "hotshot formula stale"}])
+        (self.stub_dir / "fail-issue-comment").write_text("")
+        proc = self.run_step(check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        writes = self.writes()
+        self.assertEqual([w.action for w in writes], ["issue comment", "issue create", "issue create"])
+        self.assertEqual(writes[0].argv[2], "7")
+        self.assertEqual(writes[1].flag("--title"), "quorum-companion cask stale")
+        self.assertEqual(writes[2].flag("--title"), self.sweep_title)
+        self.assertIn("hotshot.yml", writes[2].flag("--body"))
+
+    def test_clean_sweep_closes_the_sweep_issue(self):
+        self.all_fresh()
+        self.fixture("issues.json", [{"number": 41, "title": self.sweep_title}])
+        self.run_step()
+        call = self.assert_only_write("issue close")
+        self.assertEqual(call.argv[2], "41")
+
+    def test_failing_sweep_lookup_exits_red_without_writes(self):
+        """When even the sweep's own issue lookup fails, nothing is written but the run is red."""
+        self.all_fresh()
+        self.fail_read("issues.json")
+        proc = self.run_step(check=False)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assert_no_write()
 
 
 class CheckUpstreamBase(TrackingIssueStepBase):
