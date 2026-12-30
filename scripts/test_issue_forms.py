@@ -266,10 +266,16 @@ class BugReportContractTests(unittest.TestCase):
         self.assertTrue(any(option.startswith("not applicable") for option in prose), options)
 
     def test_formula_and_runtime_are_required(self):
+        expected = {"formula", "platform", "stage", "runtime", "version"}
+        seen = set()
         for element in self.form["body"]:
-            if element.get("id") in {"formula", "platform", "stage", "runtime", "version"}:
+            if element.get("id") in expected:
+                seen.add(element["id"])
                 with self.subTest(field=element["id"]):
                     self.assertTrue(element.get("validations", {}).get("required"))
+        # The id filter is an expectation in disguise: without this, deleting a
+        # field shrinks the loop into a vacuous pass instead of failing.
+        self.assertEqual(seen, expected, "bug form is missing an expected field")
 
     def test_log_field_renders_as_shell_and_warns_about_secrets(self):
         logs = next(element for element in self.form["body"] if element.get("id") == "logs")
