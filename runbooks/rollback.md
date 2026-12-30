@@ -25,7 +25,9 @@ until upgraded; only new installs and upgrades are affected.
 
 `convert.yml` resolves `ghcr.io/hivecommons/hive-contributor:<channel>` to a
 digest and exits early when a release `contribute-<digest12>` already exists
-and a `generated/<formula>` PR (open, merged or closed) already carried it.
+and a generated PR (open, merged or closed, from the long-lived
+`generated/<formula>` head or a legacy per-tag head) already carried it, or a
+formula on `main` or the `generated/<formula>` branch already pins its assets.
 If upstream re-points `stable` to a previous digest whose release still exists,
 the workflow does nothing and the formula keeps the bad digest. Roll back the
 formula explicitly using one of the options below.

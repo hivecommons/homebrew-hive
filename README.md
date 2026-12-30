@@ -240,16 +240,21 @@ repository dispatch from upstream promotion automation, and on pushes to `main`
 that change the generator inputs (`scripts/generate-formula.py`,
 `scripts/contribute-wrapper.sh.in`, or the workflow itself), so formula changes
 are regenerated without waiting for the cron. Push runs behave like `force`:
-they rebuild and regenerate even when the release exists, but keep the assets of
-a release the checked-out formula pins or that any `generated/<formula>` PR (open
-or merged) carried (replacing them would break the pinned checksums; the run's
-checkout can predate a generated PR that pins the tag, #510). It:
+they rebuild and regenerate even when the release exists. Any run that
+republishes an existing release — a push run or a resume — keeps the assets of
+a release the checked-out formula pins or that any generated PR (open or
+merged, from the long-lived head or a legacy per-tag head) carried (replacing
+them would break the pinned checksums; the run's checkout can predate a
+generated PR that pins the tag, #510); only a manual `force=true` dispatch
+replaces them. It:
 
 1. resolves `ghcr.io/hivecommons/hive-contributor:<channel>` to an immutable
    digest;
-2. exits when the release for that digest already exists and a
-   `generated/<formula>` PR (open, merged or closed) already carried it;
-   a release that no generated PR ever carried is resumed instead;
+2. exits when the release for that digest already exists and a generated PR
+   (open, merged or closed, from the long-lived head or a legacy per-tag
+   head) already carried it, or a formula on `main` or the
+   `generated/<formula>` branch already pins its assets; a release nothing
+   carried or pinned is resumed instead;
 3. builds `amd64` and `arm64` SIF assets on native GitHub runners;
 4. refuses assets at or above GitHub's 2 GB release-asset limit;
 5. publishes a `contribute-<digest>` release (or `contribute-candidate-<digest>`);
