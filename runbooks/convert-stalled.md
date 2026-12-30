@@ -24,6 +24,15 @@ producer of formula updates.
 - A push re-conversion that fails or times out opens a
   `Convert push re-conversion failing` issue, closed when a stable formula is
   next published. Re-run that run, or push a fix.
+- A promotion-triggered (`repository_dispatch`) or manually dispatched
+  (`workflow_dispatch`) run that was cancelled — a `build` or `publish` job
+  hit its `timeout-minutes`, or the run was superseded while pending in the
+  per-channel concurrency group — reports on the channel's own
+  `Convert pipeline failing` / `Convert candidate pipeline failing` issue
+  (#581). Candidate converts only via dispatch and the freshness sweep looks
+  at scheduled runs only, so without this report a cancelled run leaves no
+  trace at all. Re-run the run, with `force=true` if it had already published
+  its release.
 - The daily `convert freshness` workflow opens a `Convert pipeline stale`
   issue when no scheduled run started in the last ~12 hours, or when runs
   keep starting on time but none has succeeded in that window (every run
@@ -206,9 +215,10 @@ fresh scheduled run (so up to ~24 hours after recovery).
 
 For `convert.yml` the check also requires a successful scheduled run within
 the same 12 hours: a job that hits its `timeout-minutes` is cancelled, not
-failed, and a cancelled result writes nothing, so runs whose `build` or
-`publish` job times out leave `notify-failure` quiet while the formula goes
-stale (#523). When scheduled runs keep starting on time but none has
+failed, and a cancelled scheduled result writes nothing (a cancelled
+dispatch-triggered run does report; see [Detect](#detect)), so runs whose
+`build` or `publish` job times out leave `notify-failure` quiet while the
+formula goes stale (#523). When scheduled runs keep starting on time but none has
 succeeded within the window, the check opens or updates the same
 `Convert pipeline stale` issue, naming the last successful run. A single
 cancelled run stays quiet by design — the last success must be older than
