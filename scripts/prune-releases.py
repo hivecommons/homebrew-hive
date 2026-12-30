@@ -16,6 +16,12 @@ went live; created_at is the target commit's date), falling back to
 created_at for unpublished drafts. Hand-maintained releases (crux, hotshot,
 ...) never match. Any API failure, including a missing stable formula on main,
 aborts with a non-zero exit so nothing is ever reported from partial data.
+
+With --track-issue, the outcome is also mirrored into a single open
+"Contribute release retention pending" issue (created, commented on or
+closed): the prune step that runs this script is continue-on-error, so its
+job stays green and without the issue a dry-run backlog or a persistent
+prune failure reaches no one.
 """
 from __future__ import annotations
 
@@ -143,6 +149,14 @@ def delete_release(repo: str, tag: str) -> None:
         raise ApiError(f"gh release delete {tag} failed: {proc.stderr.strip()}")
 
 
+def gh_cli(*argv: str) -> str:
+    """Run a gh subcommand (the issue-tracking writes); raise ApiError on failure."""
+    proc = subprocess.run(["gh", *argv], capture_output=True, text=True)
+    if proc.returncode != 0:
+        raise ApiError(f"gh {argv[0]} {argv[1]} failed: {proc.stderr.strip()}")
+    return proc.stdout
+
+
 def surface_failure(message: str) -> None:
     """Annotate the Actions run: the prune step is continue-on-error, so its job stays green."""
     if os.environ.get("GITHUB_ACTIONS") == "true":
@@ -162,6 +176,121 @@ def write_summary(lines: list[str]) -> None:
         print(f"warning: could not write the step summary: {exc}", file=sys.stderr)
 
 
+TRACKING_TITLE = "Contribute release retention pending"
+
+
+def actions_run_url() -> str:
+    """The URL of the Actions run this prune belongs to, or "" outside Actions."""
+    base, repo, run_id = (
+        os.environ.get(name, "") for name in ("GITHUB_SERVER_URL", "GITHUB_REPOSITORY", "GITHUB_RUN_ID")
+    )
+    return f"{base}/{repo}/actions/runs/{run_id}" if base and repo and run_id else ""
+
+
+def open_tracking_issue(repo: str) -> str:
+    """The number of the open retention tracking issue, or "" when there is none."""
+    out = gh_cli(
+        "issue", "list", "--repo", repo, "--state", "open",
+        "--search", f'"{TRACKING_TITLE}" in:title', "--json", "number,title",
+        "--jq", f'[.[] | select(.title == "{TRACKING_TITLE}")][0].number // empty',
+    )
+    return out.strip()
+
+
+def plural(count: int, noun: str) -> str:
+    return f"{count} {noun}" if count == 1 else f"{count} {noun}s"
+
+
+def with_run(text: str, url: str) -> str:
+    return f"{text} Run: {url}" if url else text
+
+
+def track_retention(args, report: dict | None, error: str | None = None) -> None:
+    """Mirror this run into the retention tracking issue; never raises.
+
+    The prune step is continue-on-error, so its job stays green: without this
+    issue, a dry-run backlog (the retention policy not yet enacted) or a
+    persistent prune failure reaches no one. The same create/comment/close
+    pattern the notify-failure job uses keeps exactly one issue open while
+    candidates remain or the prune keeps failing, and closes it when a run
+    finds nothing pending.
+    """
+    url = actions_run_url()
+    run = f"\n\nRun: {url}" if url else ""
+    try:
+        existing = open_tracking_issue(args.repo)
+        if error is not None:
+            # A --delete run reaches here with CONTRIBUTE_RELEASE_PRUNE already
+            # "true" and deletions possibly partway done, so its body must not
+            # read as if the retention policy were still awaiting enactment.
+            if args.delete:
+                head = (
+                    'The release prune step failed with deletion enabled '
+                    '(CONTRIBUTE_RELEASE_PRUNE is "true"), so releases outside the '
+                    f"retention policy may already be gone:\n\n{error}"
+                )
+                guidance = (
+                    "The candidates this run did not reach are planned again by the next "
+                    "publishing run. This issue closes automatically when a run finishes "
+                    "deleting the remaining candidates or finds nothing to prune."
+                )
+            else:
+                head = (
+                    "The release prune step failed, so the retention backlog could not be "
+                    f"measured:\n\n{error}"
+                )
+                guidance = (
+                    'Set the repository variable CONTRIBUTE_RELEASE_PRUNE to "true" to enact '
+                    "the retention policy agreed in #224, or record a maintainer decision to "
+                    "keep releases unbounded. This issue closes automatically when a run "
+                    "finds nothing to prune or finishes deleting the backlog."
+                )
+            if existing:
+                gh_cli("issue", "comment", existing, "--repo", args.repo, "--body", f"{head}{run}")
+            else:
+                body = f"{head}\n\n{guidance} See runbooks/rollback.md.{run}"
+                gh_cli("issue", "create", "--repo", args.repo, "--title", TRACKING_TITLE, "--body", body)
+            return
+        total = sum(len(data["candidates"]) for data in report.values())
+        if total == 0:
+            if existing:
+                gh_cli("issue", "close", existing, "--repo", args.repo, "--comment",
+                       with_run("No generated releases outside the retention policy; nothing to prune.", url))
+            return
+        if args.delete:
+            # A successful --delete run removed every candidate just counted, so
+            # the pending state is resolved.
+            if existing:
+                gh_cli("issue", "close", existing, "--repo", args.repo, "--comment",
+                       with_run(f"Pruned {plural(total, 'generated release')} outside the retention policy.", url))
+            return
+        inventory = "\n".join(
+            f"- {channel}: keep={len(data['kept'])} prune-candidates={len(data['candidates'])}"
+            for channel, data in report.items()
+        )
+        policy = f"keep={args.keep} per channel, minimum age {args.min_age_days} days"
+        if existing:
+            body = (
+                f"Dry-run prune still counts {plural(total, 'generated release')} outside the "
+                f'retention policy ({policy}); CONTRIBUTE_RELEASE_PRUNE is not "true", so '
+                f"nothing was deleted.\n\n{inventory}{run}"
+            )
+            gh_cli("issue", "comment", existing, "--repo", args.repo, "--body", body)
+        else:
+            body = (
+                f"The release prune ran as a dry run and found {plural(total, 'generated release')} "
+                f"outside the retention policy ({policy}):\n\n{inventory}\n\n"
+                'The repository variable CONTRIBUTE_RELEASE_PRUNE is not "true", so nothing was '
+                'deleted. Set it to "true" to enact the retention policy agreed in #224, or '
+                "record a maintainer decision to keep releases unbounded. This issue closes "
+                "automatically when a run finds nothing to prune or finishes deleting the "
+                f"backlog.\n\nSee runbooks/rollback.md.{run}"
+            )
+            gh_cli("issue", "create", "--repo", args.repo, "--title", TRACKING_TITLE, "--body", body)
+    except ApiError as exc:
+        print(f"warning: could not update the '{TRACKING_TITLE}' issue: {exc}", file=sys.stderr)
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     parser.add_argument("--repo", required=True)
@@ -169,6 +298,8 @@ def main() -> int:
     parser.add_argument("--min-age-days", type=int, default=14)
     parser.add_argument("--protect-tag", action="append", default=[])
     parser.add_argument("--delete", action="store_true", help="delete the candidates instead of only listing them")
+    parser.add_argument("--track-issue", action="store_true",
+                        help=f"mirror the outcome into the '{TRACKING_TITLE}' tracking issue")
     args = parser.parse_args()
     progress = ""
     try:
@@ -189,7 +320,10 @@ def main() -> int:
                 print(f"deleted {tag}")
     except (ApiError, ValueError, KeyError) as exc:
         print(f"error: {exc}", file=sys.stderr)
-        surface_failure("\n".join(filter(None, [str(exc), progress])))
+        failure = "\n".join(filter(None, [str(exc), progress]))
+        surface_failure(failure)
+        if args.track_issue:
+            track_retention(args, None, error=failure)
         return 1
     summary = []
     for channel, data in report.items():
@@ -202,6 +336,8 @@ def main() -> int:
         summary.append("dry run: nothing was deleted")
         print(summary[-1])
     write_summary(summary)
+    if args.track_issue:
+        track_retention(args, report)
     return 0
 
 

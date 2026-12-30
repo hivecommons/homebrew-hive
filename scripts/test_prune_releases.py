@@ -1,10 +1,12 @@
 #!/usr/bin/env python3
-"""Unit tests for scripts/prune-releases.py (dry-run retention planning)."""
+"""Unit tests for scripts/prune-releases.py (retention planning, deletion and
+the --track-issue signal that reaches a human)."""
 from __future__ import annotations
 
 import importlib.util
 import json
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -164,7 +166,7 @@ class ApiTests(unittest.TestCase):
 
 
 class GhSubprocessTests(unittest.TestCase):
-    """The two gh wrappers are the only code that touches the network or deletes anything."""
+    """The gh wrappers are the only code that touches the network or deletes anything."""
 
     def completed(self, code: int, stdout: str = "", stderr: str = "") -> subprocess.CompletedProcess:
         return subprocess.CompletedProcess(args=[], returncode=code, stdout=stdout, stderr=stderr)
@@ -197,6 +199,19 @@ class GhSubprocessTests(unittest.TestCase):
                 prune.delete_release("o/r", "contribute-aaaaaaaaaaaa")
         self.assertIn("contribute-aaaaaaaaaaaa", str(ctx.exception))
         self.assertIn("release not found", str(ctx.exception))
+
+    def test_gh_cli_runs_the_subcommand_and_returns_stdout(self):
+        with mock.patch.object(prune.subprocess, "run", return_value=self.completed(0, stdout="31\n")) as run:
+            self.assertEqual(prune.gh_cli("issue", "list", "--repo", "o/r"), "31\n")
+        self.assertEqual(run.call_args.args[0], ["gh", "issue", "list", "--repo", "o/r"])
+        self.assertTrue(run.call_args.kwargs.get("capture_output"))
+
+    def test_gh_cli_failure_raises_with_the_subcommand_and_stderr(self):
+        with mock.patch.object(prune.subprocess, "run", return_value=self.completed(1, stderr="no auth")):
+            with self.assertRaises(prune.ApiError) as ctx:
+                prune.gh_cli("issue", "create", "--repo", "o/r", "--title", "t", "--body", "b")
+        self.assertIn("gh issue create failed", str(ctx.exception))
+        self.assertIn("no auth", str(ctx.exception))
 
 
 class DeleteTests(unittest.TestCase):
@@ -279,6 +294,220 @@ class DeleteTests(unittest.TestCase):
             "deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb",
             [c.args[0] for c in out.call_args_list],
         )
+
+
+class TrackingIssueTests(unittest.TestCase):
+    """--track-issue mirrors the prune outcome into one tracking issue (#565).
+
+    The prune step is continue-on-error and its job stays green, so this issue
+    is the only signal a human ever sees: a dry-run backlog opens or comments,
+    a prune failure opens or comments, and an all-clear (or a successful
+    deletion) closes it again — the same one-issue lifecycle the notify-failure
+    job uses.
+    """
+
+    URL = "https://github.com/o/r/actions/runs/4242"
+
+    def setUp(self):
+        # Fix the run URL the issue bodies cite, and keep annotations and the
+        # step summary out of the fixture runs.
+        env = mock.patch.dict(os.environ, {
+            "GITHUB_ACTIONS": "",
+            "GITHUB_STEP_SUMMARY": "",
+            "GITHUB_SERVER_URL": "https://github.com",
+            "GITHUB_REPOSITORY": "o/r",
+            "GITHUB_RUN_ID": "4242",
+        })
+        env.start()
+        self.addCleanup(env.stop)
+        self.calls = []
+
+    def run_main(self, releases, *flags, open_issue="", fetch_error=None, delete_error=None, gh=None):
+        """Run main() with --track-issue; return (exit code, the print mock)."""
+        argv = ["prune", "--repo", "o/r", "--keep", "1", "--min-age-days", "14", "--track-issue", *flags]
+
+        def fake_gh(*args):
+            self.calls.append(args)
+            if gh is not None:
+                return gh(*args)
+            # `gh issue list` answers the open-issue lookup; every other subcommand just succeeds.
+            return f"{open_issue}\n" if open_issue else "\n"
+
+        with mock.patch.object(prune, "fetch_releases", side_effect=fetch_error, return_value=releases), \
+                mock.patch.object(prune, "protected_tags", return_value=set()), \
+                mock.patch.object(prune, "delete_release", side_effect=delete_error), \
+                mock.patch.object(prune, "gh_cli", side_effect=fake_gh), \
+                mock.patch("sys.argv", argv), \
+                mock.patch("builtins.print") as out:
+            code = prune.main()
+        return code, out
+
+    def subcommands(self) -> list[str]:
+        return [" ".join(c[:2]) for c in self.calls]
+
+    def single(self, subcommand: str) -> tuple:
+        calls = [c for c in self.calls if c[1] == subcommand]
+        self.assertEqual(len(calls), 1, self.subcommands())
+        return calls[0]
+
+    def flag(self, call: tuple, name: str) -> str:
+        return call[call.index(name) + 1]
+
+    def test_dry_run_backlog_creates_the_tracking_issue(self):
+        releases = [
+            rel("contribute-aaaaaaaaaaaa", 40),
+            rel("contribute-bbbbbbbbbbbb", 50),
+            rel("contribute-cccccccccccc", 60),
+            rel("contribute-candidate-dddddddddddd", 40),
+        ]
+        code, _ = self.run_main(releases)
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list", "issue create"])
+        create = self.single("create")
+        self.assertEqual(self.flag(create, "--title"), "Contribute release retention pending")
+        body = self.flag(create, "--body")
+        self.assertIn("found 2 generated releases outside the retention policy "
+                      "(keep=1 per channel, minimum age 14 days)", body)
+        self.assertIn("- stable: keep=1 prune-candidates=2", body)
+        self.assertIn("- candidate: keep=1 prune-candidates=0", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is not "true"', body)
+        self.assertIn("finds nothing to prune or finishes deleting the backlog", body)
+        self.assertIn("See runbooks/rollback.md.", body)
+        self.assertIn(f"Run: {self.URL}", body)
+
+    def test_dry_run_backlog_comments_on_the_open_issue(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, open_issue="31")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list", "issue comment"])
+        comment = self.single("comment")
+        self.assertEqual(comment[2], "31")
+        body = self.flag(comment, "--body")
+        self.assertIn("still counts 1 generated release outside the retention policy", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is not "true"', body)
+        self.assertIn(f"Run: {self.URL}", body)
+
+    def test_a_clean_dry_run_closes_the_open_issue(self):
+        code, _ = self.run_main([rel("contribute-aaaaaaaaaaaa", 40)], open_issue="31")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list", "issue close"])
+        close = self.single("close")
+        self.assertEqual(close[2], "31")
+        comment = self.flag(close, "--comment")
+        self.assertIn("nothing to prune", comment)
+        self.assertIn(f"Run: {self.URL}", comment)
+
+    def test_a_clean_dry_run_without_an_open_issue_writes_nothing(self):
+        code, _ = self.run_main([rel("contribute-aaaaaaaaaaaa", 40)])
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list"])
+
+    def test_a_successful_delete_run_closes_the_open_issue(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, "--delete", open_issue="31")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list", "issue close"])
+        comment = self.flag(self.single("close"), "--comment")
+        self.assertIn("Pruned 1 generated release outside the retention policy", comment)
+        self.assertIn(f"Run: {self.URL}", comment)
+
+    def test_a_successful_delete_run_without_an_issue_writes_nothing(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, "--delete")
+        self.assertEqual(code, 0)
+        self.assertEqual(self.subcommands(), ["issue list"])
+
+    def test_a_prune_failure_creates_the_issue_when_none_is_open(self):
+        code, _ = self.run_main(None, fetch_error=prune.ApiError("boom"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.subcommands(), ["issue list", "issue create"])
+        body = self.flag(self.single("create"), "--body")
+        self.assertIn("could not be measured", body)
+        self.assertIn("boom", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
+        self.assertIn("See runbooks/rollback.md.", body)
+
+    def test_a_prune_failure_comments_on_the_open_issue(self):
+        code, _ = self.run_main(None, fetch_error=prune.ApiError("boom"), open_issue="31")
+        self.assertEqual(code, 1)
+        self.assertEqual(self.subcommands(), ["issue list", "issue comment"])
+        comment = self.single("comment")
+        self.assertEqual(comment[2], "31")
+        body = self.flag(comment, "--body")
+        self.assertIn("boom", body)
+        self.assertIn("could not be measured", body)
+
+    def test_a_delete_failure_creates_the_issue_without_dry_run_guidance(self):
+        """A --delete run fails under CONTRIBUTE_RELEASE_PRUNE=true: the body must
+        not advise enacting the policy that was already in effect."""
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, "--delete", delete_error=prune.ApiError("boom"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.subcommands(), ["issue list", "issue create"])
+        body = self.flag(self.single("create"), "--body")
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is "true"', body)
+        self.assertIn("deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb", body)
+        self.assertIn("planned again by the next publishing run", body)
+        # A successful deleting run closes the issue in the same run, not only
+        # once a later run finds no candidates.
+        self.assertIn("finishes deleting the remaining candidates or finds nothing to prune", body)
+        self.assertNotIn("finds no prune candidates", body)
+        self.assertIn("See runbooks/rollback.md.", body)
+        self.assertNotIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
+
+    def test_a_delete_failure_reports_what_is_left_on_the_issue(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, "--delete", open_issue="31",
+                                delete_error=prune.ApiError("boom"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.subcommands(), ["issue list", "issue comment"])
+        body = self.flag(self.single("comment"), "--body")
+        self.assertIn("boom", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is "true"', body)
+        self.assertIn("deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb", body)
+        self.assertNotIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
+
+    def test_a_tracking_write_failure_never_fails_the_prune(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+
+        def failing_gh(*args):
+            if args[:2] == ("issue", "list"):
+                return "\n"
+            raise prune.ApiError("gh issue create failed: no auth")
+
+        code, out = self.run_main(releases, gh=failing_gh)
+        self.assertEqual(code, 0)
+        stderr = [c.args[0] for c in out.call_args_list if c.kwargs.get("file") is prune.sys.stderr]
+        self.assertTrue(any("could not update" in line and "no auth" in line for line in stderr), stderr)
+
+    @unittest.skipUnless(shutil.which("jq"), "jq not installed")
+    def test_the_lookup_filter_matches_only_the_exact_title(self):
+        """The --jq filter must not pick up an issue that merely contains the title."""
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, open_issue="31")
+        self.assertEqual(code, 0)
+        lookup = self.single("list")
+        self.assertEqual(self.flag(lookup, "--state"), "open")
+        self.assertIn('"Contribute release retention pending" in:title', self.flag(lookup, "--search"))
+        issues = [
+            {"number": 8, "title": "Contribute release retention pending (old)"},
+            {"number": 9, "title": "Contribute release retention pending"},
+        ]
+        picked = subprocess.run(
+            ["jq", "-r", self.flag(lookup, "--jq")],
+            input=json.dumps(issues), capture_output=True, text=True, check=True,
+        ).stdout.strip()
+        self.assertEqual(picked, "9")
+
+    def test_without_track_issue_no_gh_subcommand_runs(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        with mock.patch.object(prune, "fetch_releases", return_value=releases), \
+                mock.patch.object(prune, "protected_tags", return_value=set()), \
+                mock.patch.object(prune, "gh_cli") as cli, \
+                mock.patch("sys.argv", ["prune", "--repo", "o/r", "--keep", "1", "--min-age-days", "14"]), \
+                mock.patch("builtins.print"):
+            self.assertEqual(prune.main(), 0)
+        cli.assert_not_called()
 
 
 if __name__ == "__main__":
