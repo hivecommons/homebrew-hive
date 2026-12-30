@@ -245,8 +245,9 @@ These diagnostic flags do not launch the relay; pass each as the first argument:
   `lifecycle` = `instance` for interactive Apptainer/Lima or `run` otherwise,
   `container_name`, `tmux_session`, `tmux_wait_seconds` (honours the
   `TMUX_WAIT_SECONDS` override), `image`,
-  `workspace`, `config_dir`, `state_dir`, and one `bind=` line per Apptainer
-  bind) without starting an engine, forwarding secrets, or creating
+  `workspace`, `config_dir`, `state_dir`, and one `bind=` line per resolved
+  bind — the same set for every runtime, so a Docker or Podman plan shows its
+  mounts too) without starting an engine, forwarding secrets, or creating
   directories. It applies the same checks as a real run (unknown runtime and
   home-directory workspace both exit 2). The formula's `brew test` uses it to
   check the instance/tmux lifecycle contract in CI, where no instance can run.

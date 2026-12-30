@@ -647,9 +647,13 @@ class WrapperTests(unittest.TestCase):
         self.assertTrue(binds)
         proc = self.run_wrapper("--wrapper-dry-run", env={"HIVE_CONTRIBUTE_RUNTIME": "docker", "CONTRIBUTOR_MODE": None})
         self.assertEqual(proc.returncode, 0, proc.stderr)
-        plan, binds = self.parse_plan(proc.stdout)
+        plan, docker_binds = self.parse_plan(proc.stdout)
         self.assertEqual((plan["runtime"], plan["mode"], plan["lifecycle"]), ("docker", "interactive", "run"))
-        self.assertEqual(binds, [])
+        # The plan names the resolved binds for every runtime, not just
+        # apptainer/lima, and the set is the same one the apptainer path
+        # binds: the list is defined once, so a docker install cannot
+        # silently miss a mount (#573).
+        self.assertEqual(docker_binds, binds)
 
     def test_dry_run_fails_closed_like_the_run_path(self):
         proc = self.run_wrapper("--wrapper-dry-run", env={"HIVE_CONTRIBUTE_RUNTIME": "firecracker"})
@@ -1353,6 +1357,22 @@ class WrapperTests(unittest.TestCase):
                 # Only ~/.gitconfig and the opt-in ~/.ssh are read-only; backend
                 # CLIs write refresh tokens back to their directories.
                 self.assertFalse(any(b.endswith(":ro") for b in binds), binds)
+
+    def test_bind_sources_are_defined_once_not_per_runtime(self):
+        """The bind set must live in one place, not one per runtime (#573).
+
+        The apptainer and docker paths used to carry hand-duplicated copies
+        of the mount list, so a bind added to one platform silently missed
+        the other. Both now translate the single bind_specs list; counting
+        each bind source in the wrapper source fails the moment a second
+        copy (or a removal that leaves the other path's mount behind)
+        reappears.
+        """
+        text = self.wrapper.read_text(encoding="utf-8")
+        sources = [f'"$HOME/{host}"' for host in self.BACKEND_DIRS if host != ".codex"]
+        sources += ['"$codex_home"', '"$HOME/.gitconfig"', '"$HOME/.config/gh"', '"$HOME/.ssh"']
+        for source in sources:
+            self.assertEqual(text.count(source), 1, f"{source} must appear exactly once in the wrapper")
 
     def test_gitconfig_mounts_at_system_path_not_home(self):
         (self.home / ".gitconfig").write_text("[user]\n")
