@@ -6,7 +6,7 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261230.195118.4f309608494f"
+  version "20261230.204240.4f309608494f"
   sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
   license "Apache-2.0"
 
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261230.195118.4f309608494f"
+      WRAPPER_VERSION="20261230.204240.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
@@ -185,6 +185,37 @@ class Contribute < Formula
         esac
       }
 
+      # The host->container bind set, defined once for every runtime (#573):
+      # build_apptainer_args renders each spec as `--bind src:dst[:ro]` and
+      # docker_like_run as `-v src:dst[:ro]`, so a mount added here reaches
+      # every platform and no path can silently diverge. The first four specs
+      # are unconditional (the run path creates their sources before the
+      # hand-off); credential directories and the opt-ins bind only when they
+      # exist, via add_existing_bind.
+      bind_specs() {
+        printf '%s:%s\n' \
+          "$workspace" "$container_workspace" \
+          "$config_dir" "$container_config" \
+          "$state_dir/home" "/home/dev/.local/state/hive" \
+          "$state_dir/metrics" "/var/run/hive-metrics"
+        add_existing_bind "$HOME/.claude" "/home/dev/.claude"
+        add_existing_bind "$HOME/.claude.json" "/home/dev/.claude.json"
+        add_existing_bind "$HOME/.copilot" "/home/dev/.copilot"
+        add_existing_bind "$codex_home" "$container_codex"
+        add_existing_bind "$HOME/.config/goose" "/home/dev/.config/goose"
+        add_existing_bind "$HOME/.config/muse" "/home/dev/.config/muse"
+        add_existing_bind "$HOME/.bob" "/home/dev/.bob"
+        # The entrypoint rewrites /home/dev/.gitconfig via `git config --global`; rename
+        # over a bind-mounted file fails (EBUSY), so expose the host file as system config.
+        add_existing_bind "$HOME/.gitconfig" "/etc/gitconfig" ro
+        if [[ "${HIVE_CONTRIBUTE_MOUNT_GH:-}" == 1 ]]; then
+          add_existing_bind "$HOME/.config/gh" "/home/dev/.config/gh"
+        fi
+        if [[ "${HIVE_CONTRIBUTE_MOUNT_SSH:-}" == 1 ]]; then
+          add_existing_bind "$HOME/.ssh" "/home/dev/.ssh" ro
+        fi
+      }
+
       # Hand values over through APPTAINERENV_* (honoured under --containall)
       # rather than `--env NAME=VALUE`, which would expose every forwarded
       # token in the apptainer process's argv (/proc/<pid>/cmdline).
@@ -205,28 +236,7 @@ class Contribute < Formula
       apptainer_args=()
       build_apptainer_args() {
         apptainer_args=(--containall --writable-tmpfs)
-        apptainer_args+=(--bind "$workspace:$container_workspace")
-        apptainer_args+=(--bind "$config_dir:$container_config")
-        apptainer_args+=(--bind "$state_dir/home:/home/dev/.local/state/hive")
-        apptainer_args+=(--bind "$state_dir/metrics:/var/run/hive-metrics")
-        while IFS= read -r bind; do apptainer_args+=(--bind "$bind"); done < <(
-          add_existing_bind "$HOME/.claude" "/home/dev/.claude"
-          add_existing_bind "$HOME/.claude.json" "/home/dev/.claude.json"
-          add_existing_bind "$HOME/.copilot" "/home/dev/.copilot"
-          add_existing_bind "$codex_home" "$container_codex"
-          add_existing_bind "$HOME/.config/goose" "/home/dev/.config/goose"
-          add_existing_bind "$HOME/.config/muse" "/home/dev/.config/muse"
-          add_existing_bind "$HOME/.bob" "/home/dev/.bob"
-          # The entrypoint rewrites /home/dev/.gitconfig via `git config --global`; rename
-          # over a bind-mounted file fails (EBUSY), so expose the host file as system config.
-          add_existing_bind "$HOME/.gitconfig" "/etc/gitconfig" ro
-          if [[ "${HIVE_CONTRIBUTE_MOUNT_GH:-}" == 1 ]]; then
-            add_existing_bind "$HOME/.config/gh" "/home/dev/.config/gh"
-          fi
-          if [[ "${HIVE_CONTRIBUTE_MOUNT_SSH:-}" == 1 ]]; then
-            add_existing_bind "$HOME/.ssh" "/home/dev/.ssh" ro
-          fi
-        )
+        while IFS= read -r bind; do apptainer_args+=(--bind "$bind"); done < <(bind_specs)
       }
 
       # OCI-derived SIFs have a runscript, not a service startscript. Start an
@@ -346,26 +356,7 @@ class Contribute < Formula
         # so relay the resolved default as the apptainer path does.
         args+=(-e "HIVE_CONTAINER_NAME=$container_name")
         while IFS= read -r kv; do args+=(-e "$kv"); done < <(git_https_env)
-        args+=(-v "$workspace:$container_workspace")
-        args+=(-v "$config_dir:$container_config")
-        args+=(-v "$state_dir/home:/home/dev/.local/state/hive")
-        args+=(-v "$state_dir/metrics:/var/run/hive-metrics")
-        [[ -e "$HOME/.claude" ]] && args+=(-v "$HOME/.claude:/home/dev/.claude")
-        [[ -e "$HOME/.claude.json" ]] && args+=(-v "$HOME/.claude.json:/home/dev/.claude.json")
-        [[ -e "$HOME/.copilot" ]] && args+=(-v "$HOME/.copilot:/home/dev/.copilot")
-        [[ -e "$codex_home" ]] && args+=(-v "$codex_home:$container_codex")
-        [[ -e "$HOME/.config/goose" ]] && args+=(-v "$HOME/.config/goose:/home/dev/.config/goose")
-        [[ -e "$HOME/.config/muse" ]] && args+=(-v "$HOME/.config/muse:/home/dev/.config/muse")
-        [[ -e "$HOME/.bob" ]] && args+=(-v "$HOME/.bob:/home/dev/.bob")
-        # The entrypoint rewrites /home/dev/.gitconfig via `git config --global`; rename
-        # over a bind-mounted file fails (EBUSY), so expose the host file as system config.
-        [[ -e "$HOME/.gitconfig" ]] && args+=(-v "$HOME/.gitconfig:/etc/gitconfig:ro")
-        if [[ "${HIVE_CONTRIBUTE_MOUNT_GH:-}" == 1 && -e "$HOME/.config/gh" ]]; then
-          args+=(-v "$HOME/.config/gh:/home/dev/.config/gh")
-        fi
-        if [[ "${HIVE_CONTRIBUTE_MOUNT_SSH:-}" == 1 && -e "$HOME/.ssh" ]]; then
-          args+=(-v "$HOME/.ssh:/home/dev/.ssh:ro")
-        fi
+        while IFS= read -r bind; do args+=(-v "$bind"); done < <(bind_specs)
         exec "$engine" "${args[@]}" "$IMAGE_REF" "$@"
       }
 
@@ -495,14 +486,10 @@ class Contribute < Formula
           workspace "$workspace" \
           config_dir "$config_dir" \
           state_dir "$state_dir"
-        case "$runtime" in
-          apptainer|lima)
-            build_apptainer_args
-            for ((i = 0; i < ${#apptainer_args[@]}; i++)); do
-              [[ "${apptainer_args[i]}" == --bind ]] && printf 'bind=%s\n' "${apptainer_args[i + 1]}"
-            done
-            ;;
-        esac
+        # Every runtime resolves the same bind set, so print the resolved
+        # binds for all of them: a docker-plan dry run with no binds could
+        # not surface a mount its path lost (#573).
+        while IFS= read -r bind; do printf 'bind=%s\n' "$bind"; done < <(bind_specs)
         exit 0
       fi
 
@@ -574,7 +561,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261230.195118.4f309608494f",
+      "hive-contribute 20261230.204240.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
