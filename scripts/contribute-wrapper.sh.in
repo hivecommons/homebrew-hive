@@ -4,7 +4,6 @@
       WRAPPER_VERSION="@VERSION@"
       CHANNEL="@CHANNEL@"
       IMAGE_REF="@IMAGE_REF@"
-      IMAGE_DIGEST="@DIGEST@"
       SIF_PATH="#{libexec}/@SIF@"
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
@@ -117,6 +116,10 @@
       # provided later (e.g. by the relay) is picked up; with no token it prints
       # nothing and git falls through to its normal behaviour.
       git_https_env() {
+        # The helper below is single-quoted on purpose: $t and $GH_TOKEN are
+        # its own variables, evaluated by git inside the container at
+        # credential time, never by this wrapper.
+        # shellcheck disable=SC2016
         printf '%s=%s\n' \
           GIT_CONFIG_COUNT 1 \
           GIT_CONFIG_KEY_0 'credential.https://github.com.helper' \
@@ -204,6 +207,9 @@
         apptainer instance start "${apptainer_args[@]}" "$image" "$name" || exit $?
         # Only install cleanup after start succeeds: a name collision must
         # never stop another invocation's instance.
+        # Reached only through the EXIT trap below (and handed to the Lima
+        # guest via `declare -f`), which shellcheck cannot track.
+        # shellcheck disable=SC2317
         cleanup_instance() {
           [[ -z "$attach_pid" ]] || kill "$attach_pid" 2>/dev/null || true
           # A failed stop leaves the instance running under the same name, so
@@ -264,6 +270,9 @@
           exec apptainer run --pwd /home/dev "${apptainer_args[@]}" "$SIF_PATH" "$@"
         fi
         apptainer_interactive "$SIF_PATH" "$@"
+        # Unreachable while apptainer_interactive exits on every path; this
+        # only guards a future edit that makes it return.
+        # shellcheck disable=SC2317
         exit $?
       }
 
@@ -336,16 +345,22 @@
           printf 'export %s=%q\n' "$name" "${!name}"
         done < <(compgen -e APPTAINERENV_) >"$lima_env_file"
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
+          # $1/$@ below belong to the guest bash -c shell, not this wrapper.
+          # shellcheck disable=SC2016
           limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" run --pwd /home/dev "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
         else
           # Transfer the shared lifecycle code and bind array along with the
           # environment; secrets remain in the private file, never in argv.
-          declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS >>"$lima_env_file"
-          declare -f apptainer_interactive >>"$lima_env_file"
-          # Mark the guest so shared code can tell where it runs: the
-          # failed-stop hint must prefix `limactl shell apptainer` to name a
-          # command the macOS user can run from the host.
-          printf 'export HIVE_LIMA_GUEST=1\n' >>"$lima_env_file"
+          {
+            declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS
+            declare -f apptainer_interactive
+            # Mark the guest so shared code can tell where it runs: the
+            # failed-stop hint must prefix `limactl shell apptainer` to name a
+            # command the macOS user can run from the host.
+            printf 'export HIVE_LIMA_GUEST=1\n'
+          } >>"$lima_env_file"
+          # $1/$@ below belong to the guest bash -c shell, not this wrapper.
+          # shellcheck disable=SC2016
           limactl shell apptainer bash -c '. "$1"; shift; apptainer_interactive "$@"' _ "$lima_env_file" "docker://$IMAGE_REF" "$@" || status=$?
         fi
         rm -f "$lima_env_file"

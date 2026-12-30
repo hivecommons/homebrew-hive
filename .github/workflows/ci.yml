@@ -112,5 +112,15 @@ jobs:
       - name: Checkout tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
+      - name: Install shellcheck for the wrapper lint
+        run: |
+          set -euo pipefail
+          # The formula installs a ~470-line bash script into PATH, and brew
+          # style/audit only see Ruby (rubocop cannot look inside the <<~SH
+          # heredoc), so the unit suite shellchecks the rendered wrapper and
+          # needs shellcheck on PATH (#568).
+          command -v shellcheck >/dev/null 2>&1 || { sudo apt-get update -q; sudo apt-get install -y shellcheck; }
+          shellcheck --version
+
       - name: Run generator unit tests
         run: python3 -m unittest discover -s scripts -p 'test_*.py' -v

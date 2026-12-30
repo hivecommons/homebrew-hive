@@ -6,9 +6,30 @@ import argparse
 from datetime import datetime, timezone
 import hashlib
 from pathlib import PurePosixPath, Path
+import re
 
 WRAPPER_TEMPLATE = Path(__file__).with_name("contribute-wrapper.sh.in")
 
+# Every runtime path in the wrapper resolves the image through IMAGE_REF
+# alone (docker, podman and Lima pull it directly; Linux uses the SIF built
+# from the same ref), so the digest pin has to arrive on the ref itself.
+# Nothing downstream re-attaches it.
+PINNED_IMAGE_REF = re.compile(r"@sha256:[0-9a-f]{64}$")
+
+
+def require_pinned_image_ref(image_ref: str) -> None:
+    """Refuse an image ref that does not end in a full sha256 digest.
+
+    convert.yml always passes `<image>@$digest`, but a hand-run or a future
+    caller that passes a bare tag would silently turn every docker, podman
+    and Lima pull into an unpinned, mutable-tag pull (#568).
+    """
+    if not PINNED_IMAGE_REF.search(image_ref):
+        raise ValueError(
+            f"--image-ref must pin the image with a full sha256 digest "
+            f"(got {image_ref!r}); a mutable tag would make every "
+            f"docker/podman/lima pull unpinned"
+        )
 
 def ruby_quote(value: str) -> str:
     return value.replace('\\', '\\\\').replace('"', '\\"')
@@ -60,7 +81,6 @@ def render_wrapper(args: argparse.Namespace, sif: str, caveat_channel: str) -> s
         "@VERSION@": ruby_quote(formula_version(args)),
         "@CHANNEL@": ruby_quote(args.channel),
         "@IMAGE_REF@": ruby_quote(args.image_ref),
-        "@DIGEST@": ruby_quote(args.digest),
         "@SIF@": sif,
         "@BINARY@": args.binary,
         "@CAVEAT_CHANNEL@": caveat_channel,
@@ -72,6 +92,7 @@ def render_wrapper(args: argparse.Namespace, sif: str, caveat_channel: str) -> s
 
 
 def render(args: argparse.Namespace) -> str:
+    require_pinned_image_ref(args.image_ref)
     klass = class_name(args.formula)
     prerelease = " (pre-release candidate channel)" if args.channel == "candidate" else ""
     caveat_channel = "candidate pre-release" if args.channel == "candidate" else "stable"
@@ -201,8 +222,8 @@ def main() -> None:
                         help='image digest prefix; the formula version is <YYYYMMDD>.<HHMMSS>.<this>')
     parser.add_argument('--generated-at', default=datetime.now(timezone.utc).isoformat(),
                         help='ISO-8601 generation time used for the version prefix (default: now, UTC)')
-    parser.add_argument('--digest', required=True)
-    parser.add_argument('--image-ref', required=True)
+    parser.add_argument('--image-ref', required=True,
+                        help='image ref; must pin the digest (<image>@sha256:<digest>)')
     parser.add_argument('--amd64-url', required=True)
     parser.add_argument('--amd64-sha256', required=True)
     parser.add_argument('--arm64-url', required=True)
@@ -213,7 +234,11 @@ def main() -> None:
         parse_generated_at(args.generated_at)
     except ValueError as exc:
         parser.error(f"--generated-at: {exc}")
-    Path(args.output).write_text(render(args), encoding='utf-8')
+    try:
+        content = render(args)
+    except ValueError as exc:
+        parser.error(str(exc))
+    Path(args.output).write_text(content, encoding='utf-8')
 
 
 if __name__ == '__main__':
