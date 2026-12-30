@@ -8,7 +8,9 @@
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
       TMUX_SESSION="contributor"
-      TMUX_WAIT_SECONDS=60
+      # How long interactive mode waits for that session before giving up;
+      # overridable for slow machines and cold caches.
+      TMUX_WAIT_SECONDS="${TMUX_WAIT_SECONDS:-60}"
 
       usage() {
         cat <<USAGE
@@ -26,12 +28,15 @@
         The Lima path forwards the same environment and mounts as native apptainer;
         interactive Apptainer starts an instance and attaches to its tmux pane.
         Set CONTRIBUTOR_MODE=headless for non-TTY use.
+        Interactive mode waits up to TMUX_WAIT_SECONDS (default 60) for the relay's
+        tmux pane; on timeout it exits 1 and suggests a headless re-run.
         The host home must be shared into the VM at the same path AND writable
         (create the VM with --mount-writable; Lima's default home share is read-only).
 
       Required for real relay use: HIVE_REGISTRATION_TOKEN. Optional: HIVE_HUB,
       AGENT_BACKEND, AGENT_MODEL, AGENT_REASONING_EFFORT, CONTRIBUTOR_MODE,
-      HIVE_WORKSPACE_DIR, GH_TOKEN, backend provider API keys, and CLI credential dirs.
+      HIVE_WORKSPACE_DIR, GH_TOKEN, backend provider API keys, CLI credential dirs,
+      and TMUX_WAIT_SECONDS (interactive pane wait; default 60).
 
       ~/.ssh and ~/.config/gh are NOT mounted by default. Git inside the container
       uses HTTPS with the forwarded GH_TOKEN (or GITHUB_TOKEN); without one,
@@ -260,7 +265,11 @@
           fi
           sleep 1
         done
-        echo "@BINARY@: timed out waiting for the $TMUX_SESSION tmux session." >&2
+        # The relay is alive but never created its pane, and cleanup below
+        # stops the instance, so name the wait, the headless re-run that shows
+        # the relay's output, where its state survives, and the knob that
+        # raises the wait — instead of a bare exit with no way out.
+        echo "@BINARY@: timed out after ${TMUX_WAIT_SECONDS}s waiting for the $TMUX_SESSION tmux session (the relay was alive but never created its pane; the instance has been stopped). Re-run with CONTRIBUTOR_MODE=headless to see the relay's output in the foreground, and check $state_dir/home for state it wrote; TMUX_WAIT_SECONDS raises the wait." >&2
         exit 1
       }
 
@@ -354,7 +363,8 @@
           # Transfer the shared lifecycle code and bind array along with the
           # environment; secrets remain in the private file, never in argv.
           {
-            declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS
+            # state_dir rides along for the timeout hint's diagnostic path.
+            declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS state_dir
             declare -f apptainer_interactive
             # Mark the guest so shared code can tell where it runs: the
             # failed-stop hint must prefix `limactl shell apptainer` to name a

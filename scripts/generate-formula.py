@@ -147,6 +147,10 @@ class {klass} < Formula
       your terminal to the contributor tmux session; detaching stops the instance.
       HIVE_CONTAINER_NAME overrides its default name, hive-contributor.
       Set CONTRIBUTOR_MODE=headless for non-TTY use (foreground apptainer run).
+      If the relay never creates its tmux pane, the wrapper exits 1 after
+      TMUX_WAIT_SECONDS (default 60, overridable) and prints how to re-run
+      headless to see the relay's output; state it wrote persists under
+      HIVE_CONTRIBUTE_STATE_DIR/home (default ~/.local/state/hive/contribute/home).
 
       The wrapper does not claim automatic KVM/gVisor confinement for Apptainer.
       gVisor is only used when Docker/Podman is selected with
