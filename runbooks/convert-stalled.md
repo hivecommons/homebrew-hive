@@ -29,6 +29,10 @@ producer of formula updates.
   keep starting on time but none has succeeded in that window (every run
   timed out and was cancelled; see
   [Automated detection](#automated-detection)).
+- The daily `convert freshness` workflow itself opens a `Convert freshness
+  check failing` issue when one of its checks errors mid-sweep (a `gh` call
+  failing on a rate limit, a 5xx or a permissions regression) and leaves the
+  run red; the checks that did not fail still ran (#564).
 - `hive-contribute --wrapper-version` on a fresh install prints an `image=`
   digest that differs from the current upstream `stable` digest:
 
@@ -213,6 +217,13 @@ and closes it at the next daily check that finds a fresh scheduled run and
 success. If runs start but do not succeed, open the newest one and check for a
 job timeout; otherwise re-enable the schedule in the Actions tab, or any push or
 manual dispatch of that workflow resets the 60-day timer.
+
+Each of the four checks is fault-isolated: one failing `gh` call fails only
+its own check, the remaining checks still run, the run fails red, and the
+workflow opens or updates a `Convert freshness check failing` issue naming
+the checks that errored; it closes at the next sweep that completes all four
+checks (#564). A red `convert freshness` run with no such issue means the
+report itself could not be written — read the run log.
 
 Limitation: the freshness workflow is itself schedule-triggered, so GitHub's
 60-day inactivity disable turns it off together with `convert.yml` and no
