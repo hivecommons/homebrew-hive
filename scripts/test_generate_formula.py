@@ -470,6 +470,7 @@ class WrapperTests(unittest.TestCase):
             self.assertEqual(proc.returncode, 0, flag)
             self.assertIn("Usage: hive-contribute [--wrapper-version]", proc.stdout)
             self.assertIn("HIVE_REGISTRATION_TOKEN", proc.stdout)
+            self.assertIn("TMUX_WAIT_SECONDS", proc.stdout)
 
     def test_unknown_runtime_is_rejected(self):
         proc = self.run_wrapper(env={"HIVE_CONTRIBUTE_RUNTIME": "firecracker"})
@@ -551,6 +552,17 @@ class WrapperTests(unittest.TestCase):
         self.assertFalse((self.tmp / "workspace").exists(), "dry run must not create the workspace")
         self.assertFalse((self.home / ".config" / "hive").exists())
         self.assertFalse((self.home / ".local" / "state" / "hive" / "contribute").exists())
+
+    def test_dry_run_reports_tmux_wait_override(self):
+        """The pane wait is a plan value, so the override must reach the plan
+        the same way the run path's loop would read it."""
+        proc = self.run_wrapper("--wrapper-dry-run", env={
+            "HIVE_CONTRIBUTE_RUNTIME": "apptainer", "CONTRIBUTOR_MODE": None,
+            "TMUX_WAIT_SECONDS": "90",
+        })
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        plan, _ = self.parse_plan(proc.stdout)
+        self.assertEqual(plan["tmux_wait_seconds"], "90")
 
     @unittest.skipUnless(sys.platform.startswith("linux"), "Linux auto-selects apptainer")
     def test_dry_run_linux_auto_reports_unavailable_without_apptainer(self):
@@ -852,6 +864,30 @@ class WrapperTests(unittest.TestCase):
                         f"relay exited with status {relay_exit} before its tmux session was ready",
                         proc.stderr)
                     self.assertEqual(self.lima_env_files(), [])
+
+    def test_interactive_timeout_names_remedy_state_and_wait(self):
+        """The bare timeout exit must name the wait it actually used, the
+        headless re-run that shows the relay's output, the state directory
+        that survives cleanup, and the knob that raises the wait (#567)."""
+        self.add_instance_stubs()
+        for runtime in ("apptainer", "lima"):
+            with self.subTest(runtime=runtime):
+                self.reset_instance_records()
+                proc = self.run_wrapper(tty=True, env={
+                    "HIVE_CONTRIBUTE_RUNTIME": runtime, "CONTRIBUTOR_MODE": "interactive",
+                    "STUB_NEVER_READY": "1", "TMUX_WAIT_SECONDS": "3",
+                })
+                self.assertEqual(proc.returncode, 1, proc.stderr)
+                self.assertIn(
+                    "timed out after 3s waiting for the contributor tmux session",
+                    proc.stderr)
+                self.assertIn("CONTRIBUTOR_MODE=headless", proc.stderr)
+                self.assertIn(f"{self.home}/.local/state/hive/contribute/home", proc.stderr)
+                self.assertIn("TMUX_WAIT_SECONDS", proc.stderr)
+                calls = [record["argv"] for record in self.instance_records()]
+                self.assertFalse(any("attach" in call for call in calls))
+                self.assertEqual(calls[-1], ["instance", "stop", "hive-contributor"])
+                self.assertEqual(self.lima_env_files(), [])
 
     def test_interactive_failed_stop_names_instance_and_command(self):
         self.add_instance_stubs()

@@ -149,6 +149,24 @@ closes. The `hotshot` formula ships the CLI binary only; the double-clickable
   configuration, not by this tap. The fallback is Apptainer on Linux, then
   Docker/Podman/Lima on macOS.
 
+### When interactive mode times out
+
+Interactive Apptainer (Linux, and Lima on macOS) waits up to
+`TMUX_WAIT_SECONDS` (default 60) for the relay's `contributor` tmux pane. On a
+slow machine, a cold cache, or with a relay that hangs before creating the
+pane, the wrapper exits 1 after the wait and stops the instance, printing the
+diagnostic route:
+
+- **Re-run with `CONTRIBUTOR_MODE=headless`.** Headless keeps the relay in the
+  foreground (`apptainer run`), so its output — and the reason it never created
+  the pane — is visible instead of disappearing with the instance.
+- **Check `$HIVE_CONTRIBUTE_STATE_DIR/home`** (default
+  `~/.local/state/hive/contribute/home`) for state the relay wrote; the
+  directory persists across runs and wrapper exits.
+- **Raise the wait** with `TMUX_WAIT_SECONDS=<seconds>` if 60 is simply too
+  short for the machine. `--wrapper-dry-run` reports the resolved value as
+  `tmux_wait_seconds`.
+
 ## Runtime inputs passed through
 
 The wrapper forwards the inputs the contributor relay needs:
@@ -225,7 +243,8 @@ These diagnostic flags do not launch the relay; pass each as the first argument:
 - `hive-contribute --wrapper-dry-run` prints the plan a real run would
   execute as `key=value` lines (`runtime`, `runtime_available`, `mode`,
   `lifecycle` = `instance` for interactive Apptainer/Lima or `run` otherwise,
-  `container_name`, `tmux_session`, `tmux_wait_seconds`, `image`,
+  `container_name`, `tmux_session`, `tmux_wait_seconds` (honours the
+  `TMUX_WAIT_SECONDS` override), `image`,
   `workspace`, `config_dir`, `state_dir`, and one `bind=` line per Apptainer
   bind) without starting an engine, forwarding secrets, or creating
   directories. It applies the same checks as a real run (unknown runtime and
