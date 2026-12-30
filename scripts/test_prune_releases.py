@@ -422,7 +422,7 @@ class TrackingIssueTests(unittest.TestCase):
         body = self.flag(self.single("create"), "--body")
         self.assertIn("could not be measured", body)
         self.assertIn("boom", body)
-        self.assertIn("CONTRIBUTE_RELEASE_PRUNE", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
 
     def test_a_prune_failure_comments_on_the_open_issue(self):
         code, _ = self.run_main(None, fetch_error=prune.ApiError("boom"), open_issue="31")
@@ -430,7 +430,22 @@ class TrackingIssueTests(unittest.TestCase):
         self.assertEqual(self.subcommands(), ["issue list", "issue comment"])
         comment = self.single("comment")
         self.assertEqual(comment[2], "31")
-        self.assertIn("boom", self.flag(comment, "--body"))
+        body = self.flag(comment, "--body")
+        self.assertIn("boom", body)
+        self.assertIn("could not be measured", body)
+
+    def test_a_delete_failure_creates_the_issue_without_dry_run_guidance(self):
+        """A --delete run fails under CONTRIBUTE_RELEASE_PRUNE=true: the body must
+        not advise enacting the policy that was already in effect."""
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        code, _ = self.run_main(releases, "--delete", delete_error=prune.ApiError("boom"))
+        self.assertEqual(code, 1)
+        self.assertEqual(self.subcommands(), ["issue list", "issue create"])
+        body = self.flag(self.single("create"), "--body")
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is "true"', body)
+        self.assertIn("deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb", body)
+        self.assertIn("planned again by the next publishing run", body)
+        self.assertNotIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
 
     def test_a_delete_failure_reports_what_is_left_on_the_issue(self):
         releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
@@ -440,7 +455,9 @@ class TrackingIssueTests(unittest.TestCase):
         self.assertEqual(self.subcommands(), ["issue list", "issue comment"])
         body = self.flag(self.single("comment"), "--body")
         self.assertIn("boom", body)
+        self.assertIn('CONTRIBUTE_RELEASE_PRUNE is "true"', body)
         self.assertIn("deleted 0 of 1 prune candidates; not deleted: contribute-bbbbbbbbbbbb", body)
+        self.assertNotIn('CONTRIBUTE_RELEASE_PRUNE to "true"', body)
 
     def test_a_tracking_write_failure_never_fails_the_prune(self):
         releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]

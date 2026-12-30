@@ -220,20 +220,35 @@ def track_retention(args, report: dict | None, error: str | None = None) -> None
     try:
         existing = open_tracking_issue(args.repo)
         if error is not None:
-            head = (
-                "The release prune step failed, so the retention backlog could not be "
-                f"measured:\n\n{error}"
-            )
-            if existing:
-                gh_cli("issue", "comment", existing, "--repo", args.repo, "--body", f"{head}{run}")
+            # A --delete run reaches here with CONTRIBUTE_RELEASE_PRUNE already
+            # "true" and deletions possibly partway done, so its body must not
+            # read as if the retention policy were still awaiting enactment.
+            if args.delete:
+                head = (
+                    'The release prune step failed with deletion enabled '
+                    '(CONTRIBUTE_RELEASE_PRUNE is "true"), so releases outside the '
+                    f"retention policy may already be gone:\n\n{error}"
+                )
+                guidance = (
+                    "The candidates this run did not reach are planned again by the next "
+                    "publishing run. This issue closes automatically when a run finds no "
+                    "prune candidates."
+                )
             else:
-                body = (
-                    f"{head}\n\n"
+                head = (
+                    "The release prune step failed, so the retention backlog could not be "
+                    f"measured:\n\n{error}"
+                )
+                guidance = (
                     'Set the repository variable CONTRIBUTE_RELEASE_PRUNE to "true" to enact '
                     "the retention policy agreed in #224, or record a maintainer decision to "
                     "keep releases unbounded. This issue closes automatically when a prune "
-                    f"run finds no candidates.{run}"
+                    "run finds no candidates."
                 )
+            if existing:
+                gh_cli("issue", "comment", existing, "--repo", args.repo, "--body", f"{head}{run}")
+            else:
+                body = f"{head}\n\n{guidance}{run}"
                 gh_cli("issue", "create", "--repo", args.repo, "--title", TRACKING_TITLE, "--body", body)
             return
         total = sum(len(data["candidates"]) for data in report.values())
