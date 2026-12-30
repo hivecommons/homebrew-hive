@@ -101,6 +101,34 @@ jobs:
           FORCE: ${{ github.event.inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
         run: |
           set -euo pipefail
+          owner=${GH_REPO%%/*}
+          err=$(mktemp)
+          carried() {
+            # Every pull request from head $1, any state. --paginate walks all
+            # pages: the long-lived head accumulates one PR per published
+            # digest (hundreds and growing), so a newest-N window silently
+            # loses old tags, and digests published before the long-lived-
+            # branch model were carried from legacy per-tag heads (#570).
+            gh api --paginate --slurp \
+              "repos/${GH_REPO}/pulls?head=${owner}:$1&state=all&per_page=100" |
+              jq '[.[][] | select(.title | endswith(" " + env.TAG))] | length'
+          }
+          pinned() {
+            # True when the formula at ref $1 downloads this release's assets —
+            # the state rollback.md Option A leaves the tap in: formula on main
+            # reverted to an old digest, upstream then re-pointed at it (#570).
+            local text
+            if ! text=$(gh api "repos/${GH_REPO}/contents/Formula/${FORMULA}.rb?ref=$1" \
+                          -H "Accept: application/vnd.github.raw" 2>"$err"); then
+              if grep -qs 404 "$err"; then
+                return 1  # no such ref or formula: nothing is pinned there
+              fi
+              echo "::error::could not read Formula/${FORMULA}.rb at $1" >&2
+              cat "$err" >&2
+              exit 1
+            fi
+            grep -qsF "/releases/download/${TAG}/" <<<"$text"
+          }
           if [ "$FORCE" = "true" ]; then
             echo "exists=false" >> "$GITHUB_OUTPUT"
           elif gh release view "$TAG" --json tagName >/dev/null; then
@@ -110,15 +138,16 @@ jobs:
             # sees the release, skips, goes green and never opens the PR.
             # Any PR state counts, so a merged-then-reverted (rollback.md) or
             # deliberately closed digest is not reopened every six hours.
-            carried=$(gh pr list --head "generated/${FORMULA}" --state all --limit 100 \
-              --json title --jq '[.[] | select(.title | endswith(" " + env.TAG))] | length')
-            if [ "$carried" -gt 0 ]; then
+            channel_carried=$(carried "generated/${FORMULA}")
+            legacy_carried=$(carried "generated/${TAG}")
+            if [ "$channel_carried" -gt 0 ] || [ "$legacy_carried" -gt 0 ] \
+              || pinned main || pinned "generated/${FORMULA}"; then
               echo "exists=true" >> "$GITHUB_OUTPUT"
               echo "Release $TAG already exists; nothing to do."
             else
               echo "exists=false" >> "$GITHUB_OUTPUT"
               echo "resume=true" >> "$GITHUB_OUTPUT"
-              echo "::warning::Release $TAG exists but no generated/${FORMULA} PR ever carried it; resuming publication."
+              echo "::warning::Release $TAG exists but no ${FORMULA} PR or formula ever carried it; resuming publication."
             fi
           else
             echo "exists=false" >> "$GITHUB_OUTPUT"
@@ -208,6 +237,7 @@ jobs:
         id: release
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ needs.resolve.outputs.tag }}
           CHANNEL: ${{ needs.resolve.outputs.channel }}
           DIGEST: ${{ needs.resolve.outputs.digest }}
@@ -217,28 +247,44 @@ jobs:
           FORMULA: ${{ needs.resolve.outputs.formula }}
         run: |
           set -euo pipefail
+          owner=${GH_REPO%%/*}
+          carried() {
+            # Every pull request from head $1, any state. --paginate walks all
+            # pages: the long-lived head accumulates one PR per published
+            # digest (hundreds and growing), so a newest-N window silently
+            # loses old tags, and digests published before the long-lived-
+            # branch model were carried from legacy per-tag heads (#570).
+            gh api --paginate --slurp \
+              "repos/${GH_REPO}/pulls?head=${owner}:$1&state=all&per_page=100" |
+              jq '[.[][] | select(.title | endswith(" " + env.TAG))] | length'
+          }
           notes=$(printf 'Hive contributor %s converted to Apptainer SIF.\n\nImage: %s\nDigest: %s' "$CHANNEL" "$IMAGE_REF" "$DIGEST")
           if gh release view "$TAG" >/dev/null 2>&1; then
-            # RESUME: resolve found this release stranded with no generated PR,
-            # so no formula on main points at its assets yet.
+            # RESUME: resolve found this release stranded with no generated PR
+            # and no formula pointing at its assets.
             if [ "$FORCE" != "true" ] && [ "$RESUME" != "true" ]; then
               echo "::error::Release $TAG already exists; refusing to clobber its assets (rerun with force=true to override)"
               exit 1
             fi
-            # A rebuilt SIF never matches the old checksum. On a push run, keep
-            # assets a formula already pins and regenerate the formula from
-            # their checksums, so installs keep working until the generated PR
-            # merges (force=true by hand still replaces them). The checkout can
-            # predate a generated PR that pins the tag and merges while this
-            # run builds (#510), so a tag any generated PR carried counts too.
+            # A rebuilt SIF never matches the old checksum. Keep assets a
+            # formula already pins and regenerate the formula from their
+            # checksums, so installs keep working until the generated PR
+            # merges. The checkout can predate a generated PR that pins the
+            # tag and merges while this run builds (#510), so a tag any
+            # generated PR carried counts too — from the long-lived head or a
+            # legacy per-tag head (#570). This guard is no longer push-only:
+            # scheduled and dispatch runs reach here through RESUME, and their
+            # premise is exactly that nothing pins the assets. A manual
+            # force=true dispatch stays the one way to replace assets a
+            # formula still pins (#422).
             served=false
-            if [ "$GITHUB_EVENT_NAME" = push ]; then
+            if [ "$FORCE" != "true" ] || [ "$GITHUB_EVENT_NAME" = push ]; then
               if grep -qsF "/releases/download/${TAG}/" "Formula/${FORMULA}.rb"; then
                 served=true
               else
-                carried=$(gh pr list --head "generated/${FORMULA}" --state all --limit 100 \
-                  --json title --jq '[.[] | select(.title | endswith(" " + env.TAG))] | length')
-                [ "$carried" -gt 0 ] && served=true
+                channel_carried=$(carried "generated/${FORMULA}")
+                legacy_carried=$(carried "generated/${TAG}")
+                { [ "$channel_carried" -gt 0 ] || [ "$legacy_carried" -gt 0 ]; } && served=true
               fi
             fi
             if [ "$served" = true ]; then

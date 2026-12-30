@@ -1,10 +1,12 @@
 """Tests for the inline shell logic in .github/workflows/convert.yml.
 
-The workflow cannot run locally, so these tests pull the exact jq filters out
-of the workflow text, substitute the environment the shell would, and run them
-through the real `jq` against fixture `gh pr list` output. They guard the
-stale-PR sweep that once matched the candidate channel's long-lived branch
-because `generated/contribute-candidate` starts with `generated/contribute-`.
+The workflow cannot run locally, so these tests pull the exact jq filters and
+shell functions out of the workflow text, substitute the environment the shell
+would, and run them through the real `jq` against fixture `gh api` output.
+They guard the stale-PR sweep that once matched the candidate channel's
+long-lived branch because `generated/contribute-candidate` starts with
+`generated/contribute-`, and the carriage search that decides whether an
+existing release was ever carried (#392, #570).
 """
 
 from __future__ import annotations
@@ -193,23 +195,45 @@ def step_script(name: str) -> str:
 
 
 GH_STUB = """#!/bin/sh
-# Stub gh: `release view` succeeds iff $RELEASE_EXISTS=1; `pr list` applies
-# its --jq filter with the real jq to the JSON in $PRS_JSON.
-case "$1 $2" in
-  "release view") [ "$RELEASE_EXISTS" = 1 ] && exit 0; echo "release not found" >&2; exit 1 ;;
-  "pr list")
-    while [ $# -gt 0 ]; do
-      [ "$1" = --jq ] && { printf '%s' "$PRS_JSON" | jq -r "$2"; exit; }
-      shift
-    done
-    printf '%s' "$PRS_JSON" ;;
+# Stub gh: `release view` succeeds iff $RELEASE_EXISTS=1; the carriage queries
+# return one page holding the PRs in $CHANNEL_PRS or $LEGACY_PRS depending on
+# the head in the URL (the step's own jq flattens and filters the pages); the
+# formula lookups print $MAIN_FORMULA / $BRANCH_FORMULA for their ref, failing
+# with a 404 when the variable is empty. $CARRIAGE_FAIL=1 makes the carriage
+# queries fail hard, like a real API error.
+case "$1" in
+  release)
+    [ "$2" = view ] || { echo "unexpected gh release call: $*" >&2; exit 2; }
+    [ "$RELEASE_EXISTS" = 1 ] && exit 0
+    echo "release not found" >&2
+    exit 1 ;;
+  api)
+    [ -z "${CARRIAGE_FAIL:-}" ] || { echo "gh: server error (HTTP 500)" >&2; exit 1; }
+    case "$*" in
+      *"/pulls?head=$OWNER:generated/$FORMULA-"*)
+        printf '[%s]' "$LEGACY_PRS" ;;
+      *"/pulls?head=$OWNER:generated/$FORMULA"*"&state=all"*)
+        printf '[%s]' "$CHANNEL_PRS" ;;
+      *"contents/Formula/$FORMULA.rb?ref=main"*)
+        [ -n "${MAIN_FORMULA:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        printf '%s' "$MAIN_FORMULA" ;;
+      *"contents/Formula/$FORMULA.rb?ref=generated/"*)
+        [ -n "${BRANCH_FORMULA:-}" ] || { echo "gh: Not Found (HTTP 404)" >&2; exit 1; }
+        printf '%s' "$BRANCH_FORMULA" ;;
+      *)
+        echo "unexpected gh api call: $*" >&2
+        exit 2 ;;
+    esac ;;
   *) echo "unexpected gh call: $*" >&2; exit 2 ;;
 esac
 """
 
 
-def run_exists_step(release_exists: bool, prs: list[dict], force: str = "false",
-                    tag: str = "contribute-0123456789ab", formula: str = "contribute") -> dict[str, str]:
+def run_exists_step(release_exists: bool, channel_prs: list[dict] | None = None,
+                    legacy_prs: list[dict] | None = None, main_formula: str = "",
+                    branch_formula: str = "", force: str = "false",
+                    tag: str = "contribute-0123456789ab", formula: str = "contribute",
+                    carriage_fail: bool = False) -> dict[str, str]:
     """Run 'Check for existing release' with gh stubbed; return its GITHUB_OUTPUT."""
     with tempfile.TemporaryDirectory() as tmp:
         bindir = Path(tmp) / "bin"
@@ -223,8 +247,12 @@ def run_exists_step(release_exists: bool, prs: list[dict], force: str = "false",
             ["bash", "-c", step_script("Check for existing release")],
             cwd=tmp,
             env={**os.environ, "PATH": f"{bindir}:{os.environ['PATH']}", "GITHUB_OUTPUT": str(out),
-                 "TAG": tag, "FORMULA": formula, "FORCE": force,
-                 "RELEASE_EXISTS": "1" if release_exists else "0", "PRS_JSON": json.dumps(prs)},
+                 "GH_REPO": "o/r", "OWNER": "o", "TAG": tag, "FORMULA": formula, "FORCE": force,
+                 "RELEASE_EXISTS": "1" if release_exists else "0",
+                 "CHANNEL_PRS": json.dumps(channel_prs or []),
+                 "LEGACY_PRS": json.dumps(legacy_prs or []),
+                 "MAIN_FORMULA": main_formula, "BRANCH_FORMULA": branch_formula,
+                 "CARRIAGE_FAIL": "1" if carriage_fail else ""},
             capture_output=True,
             text=True,
             check=True,
@@ -241,28 +269,60 @@ class ExistingReleaseStepTests(unittest.TestCase):
     def pr(self, tag: str) -> dict:
         return {"title": f"✨ tap: generated contribute formula {tag}"}
 
+    def formula(self, tag: str) -> str:
+        return f'url "https://github.com/o/r/releases/download/{tag}/hive-contributor-amd64.sif"\n'
+
     def test_no_release_builds(self):
-        self.assertEqual(run_exists_step(False, []), {"exists": "false"})
+        self.assertEqual(run_exists_step(False), {"exists": "false"})
 
     def test_force_builds_without_resume(self):
-        self.assertEqual(run_exists_step(True, [self.pr(self.TAG)], force="true"), {"exists": "false"})
+        self.assertEqual(run_exists_step(True, channel_prs=[self.pr(self.TAG)], force="true"),
+                         {"exists": "false"})
 
     def test_release_carried_by_a_pr_is_skipped(self):
-        self.assertEqual(run_exists_step(True, [self.pr("contribute-ffffffffffff"), self.pr(self.TAG)]),
-                         {"exists": "true"})
+        self.assertEqual(
+            run_exists_step(True, channel_prs=[self.pr("contribute-ffffffffffff"), self.pr(self.TAG)]),
+            {"exists": "true"})
+
+    def test_release_carried_by_a_legacy_head_pr_is_skipped(self):
+        # #570: digests published before the long-lived-branch model were
+        # carried from generated/contribute-<digest12> heads, which the old
+        # --head generated/contribute filter could never match.
+        self.assertEqual(run_exists_step(True, legacy_prs=[self.pr(self.TAG)]), {"exists": "true"})
+
+    def test_release_pinned_by_the_formula_on_main_is_skipped(self):
+        # #570: the state rollback.md Option A leaves the tap in — formula on
+        # main reverted to the old digest, upstream re-pointed at it.
+        self.assertEqual(run_exists_step(True, main_formula=self.formula(self.TAG)), {"exists": "true"})
+
+    def test_release_pinned_by_the_channel_branch_formula_is_skipped(self):
+        self.assertEqual(run_exists_step(True, branch_formula=self.formula(self.TAG)), {"exists": "true"})
 
     def test_stranded_release_resumes(self):
-        self.assertEqual(run_exists_step(True, []), {"exists": "false", "resume": "true"})
-        self.assertEqual(run_exists_step(True, [self.pr("contribute-ffffffffffff")]),
-                         {"exists": "false", "resume": "true"})
+        self.assertEqual(run_exists_step(True), {"exists": "false", "resume": "true"})
+        self.assertEqual(
+            run_exists_step(True, channel_prs=[self.pr("contribute-ffffffffffff")],
+                            main_formula=self.formula("contribute-ffffffffffff")),
+            {"exists": "false", "resume": "true"})
 
     def test_tag_match_is_exact_suffix(self):
         # contribute-0123456789ab must not be satisfied by a PR for a longer tag.
-        self.assertEqual(run_exists_step(True, [self.pr(self.TAG + "cd")])["exists"], "false")
+        self.assertEqual(run_exists_step(True, channel_prs=[self.pr(self.TAG + "cd")])["exists"],
+                         "false")
 
-    def test_checks_the_channel_branch_with_all_states(self):
+    def test_carriage_api_failure_fails_the_step(self):
+        # A failed carriage lookup must fail the run, never look like
+        # "not carried" and resume publication over a pinned release.
+        with self.assertRaises(subprocess.CalledProcessError):
+            run_exists_step(True, carriage_fail=True)
+
+    def test_carriage_search_is_complete_not_a_newest_prs_window(self):
         script = step_script("Check for existing release")
-        self.assertIn('--head "generated/${FORMULA}" --state all', script)
+        self.assertIn('carried "generated/${FORMULA}"', script)
+        self.assertIn('carried "generated/${TAG}"', script)
+        self.assertIn("--paginate --slurp", script)
+        self.assertIn("&state=all&per_page=100", script)
+        self.assertNotIn("--limit", script)
 
     def test_publish_clobbers_only_on_force_or_resume(self):
         script = step_script("Publish release assets")
@@ -273,7 +333,8 @@ class ExistingReleaseStepTests(unittest.TestCase):
 
 
 def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456789ab",
-                     carried: int = 0) -> tuple[list[str], str]:
+                     channel_prs: list[dict] | None = None, legacy_prs: list[dict] | None = None,
+                     force: str = "true", resume: str = "") -> tuple[list[str], str]:
     """Run 'Publish release assets' for an existing release with gh stubbed.
 
     Return the `gh release` subcommands it ran and the amd64 checksum left in
@@ -287,7 +348,10 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
             "#!/usr/bin/env bash\n"
             'echo "$2" >> "$GH_LOG"\n'
             'if [ "$2" = download ]; then echo published > dist/hive-contributor-amd64.sif.sha256; fi\n'
-            'if [ "$1 $2" = "pr list" ]; then echo "$CARRIED"; fi\n'
+            'if [ "$1" = api ]; then\n'
+            '  if [[ "$*" == *":generated/$FORMULA-"* ]]; then printf "[%s]" "$LEGACY_PRS"\n'
+            '  else printf "[%s]" "$CHANNEL_PRS"; fi\n'
+            'fi\n'
         )
         gh.chmod(0o755)
         (root / "dist").mkdir()
@@ -303,9 +367,10 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
             env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
                  "GH_LOG": str(root / "log"), "GITHUB_OUTPUT": str(root / "out"),
                  "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event, "TAG": tag,
-                 "FORMULA": "contribute", "CHANNEL": "stable", "DIGEST": "sha256:x",
-                 "IMAGE_REF": "image@sha256:x", "FORCE": "true", "RESUME": "",
-                 "CARRIED": str(carried)},
+                 "GH_REPO": "o/r", "FORMULA": "contribute", "CHANNEL": "stable", "DIGEST": "sha256:x",
+                 "IMAGE_REF": "image@sha256:x", "FORCE": force, "RESUME": resume,
+                 "CHANNEL_PRS": json.dumps(channel_prs or []),
+                 "LEGACY_PRS": json.dumps(legacy_prs or [])},
             capture_output=True,
             text=True,
             check=True,
@@ -314,10 +379,14 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
                 (root / "dist" / "hive-contributor-amd64.sif.sha256").read_text().strip())
 
 
+@unittest.skipUnless(shutil.which("jq"), "jq is required")
 class PublishServedReleaseTests(unittest.TestCase):
-    """A push run must not replace assets whose checksums main's formula pins."""
+    """Assets whose checksums a formula or generated PR pins are never replaced."""
 
     TAG = "contribute-0123456789ab"
+
+    def pr(self, tag: str) -> dict:
+        return {"title": f"✨ tap: generated contribute formula {tag}"}
 
     def test_push_keeps_served_assets_and_uses_their_checksums(self):
         calls, sha = run_publish_step("push", self.TAG)
@@ -332,22 +401,53 @@ class PublishServedReleaseTests(unittest.TestCase):
     def test_push_keeps_assets_a_generated_pr_carried(self):
         # #510: the run checked out main before the generated PR pinning this
         # tag merged, so only the PR shows the assets are already served.
-        calls, sha = run_publish_step("push", "contribute-ffffffffffff", carried=1)
+        calls, sha = run_publish_step("push", "contribute-ffffffffffff",
+                                      channel_prs=[self.pr("contribute-0123456789ab")])
         self.assertNotIn("upload", calls)
         self.assertEqual(sha, "published")
 
-    def test_carried_check_matches_the_resolve_filter(self):
-        publish = step_script("Publish release assets")
-        resolve = step_script("Check for existing release")
-        flt = "--json title --jq '[.[] | select(.title | endswith(\" \" + env.TAG))] | length'"
-        self.assertIn(flt, publish)
-        self.assertIn(flt, resolve)
-        self.assertIn('--head "generated/${FORMULA}" --state all', publish)
+    def test_push_keeps_assets_a_legacy_head_pr_carried(self):
+        # #570: PRs from the legacy per-tag heads count as carriage too.
+        calls, sha = run_publish_step("push", "contribute-ffffffffffff",
+                                      legacy_prs=[self.pr("contribute-0123456789ab")])
+        self.assertNotIn("upload", calls)
+        self.assertEqual(sha, "published")
+
+    def test_resume_run_keeps_assets_the_checkout_formula_pins(self):
+        # #570: the served guard used to be computed on push runs only, so a
+        # scheduled resume republished — and clobbered — assets a formula on
+        # main already pinned.
+        calls, sha = run_publish_step("workflow_dispatch", self.TAG, force="false", resume="true")
+        self.assertNotIn("upload", calls)
+        self.assertEqual(sha, "published")
+
+    def test_resume_run_replaces_assets_nothing_pins(self):
+        # #392: a genuinely stranded release still gets its assets rebuilt.
+        calls, sha = run_publish_step("schedule", "contribute-ffffffffffff",
+                                      force="false", resume="true")
+        self.assertIn("upload", calls)
+        self.assertEqual(sha, "rebuilt")
+
+    def test_served_guard_is_not_push_only(self):
+        script = step_script("Publish release assets")
+        self.assertIn('if [ "$FORCE" != "true" ] || [ "$GITHUB_EVENT_NAME" = push ]; then', script)
 
     def test_manual_force_still_replaces_served_assets(self):
         calls, sha = run_publish_step("workflow_dispatch", self.TAG)
         self.assertIn("upload", calls)
         self.assertEqual(sha, "rebuilt")
+
+    def test_carriage_helper_matches_the_resolve_one(self):
+        # The two copies of carried() must stay identical: resolve decides
+        # "carried" with it and publish decides "served" with it, so a drift
+        # between them would make publish clobber what resolve skipped for.
+        def carried_body(step: str) -> str:
+            match = re.search(r"carried\(\) \{\n(.*?)\n\}", step_script(step), re.S)
+            self.assertIsNotNone(match, f"carried() not found in the {step} step")
+            return match.group(1)
+
+        self.assertEqual(carried_body("Publish release assets"),
+                         carried_body("Check for existing release"))
 
 
 class InstallApptainerStepTests(unittest.TestCase):
