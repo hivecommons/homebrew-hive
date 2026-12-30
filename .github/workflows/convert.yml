@@ -192,6 +192,7 @@ jobs:
     permissions:
       actions: write
       contents: write
+      issues: write
       pull-requests: write
     steps:
       - name: Checkout tap
@@ -369,7 +370,10 @@ jobs:
 
       - name: Prune old generated releases
         # Dry run unless the repository variable CONTRIBUTE_RELEASE_PRUNE is
-        # exactly "true"; a failure here never blocks publication.
+        # exactly "true"; a failure here never blocks publication. The step is
+        # continue-on-error and the publish job stays green even when it fails,
+        # so --track-issue mirrors the backlog (or the failure) into a tracking
+        # issue: the step log and step summary reach no one (#565).
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -379,7 +383,7 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
         run: |
           set -euo pipefail
-          args=(--repo "$GITHUB_REPOSITORY" --keep "$KEEP" --min-age-days "$MIN_AGE_DAYS" --protect-tag "$TAG")
+          args=(--repo "$GITHUB_REPOSITORY" --keep "$KEEP" --min-age-days "$MIN_AGE_DAYS" --protect-tag "$TAG" --track-issue)
           if [ "$PRUNE" = "true" ]; then
             args+=(--delete)
           fi

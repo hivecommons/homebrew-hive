@@ -260,11 +260,25 @@ checkout can predate a generated PR that pins the tag, #510). It:
 8. opens a PR for the generated formula.
 
 The workflow pins third-party GitHub Actions by full commit SHA and grants
-write scopes per job: `contents: write` / `pull-requests: write` to the publish
-job, and `issues: write` to the failure-notification job that opens, updates
+write scopes per job: `actions: write` / `contents: write` /
+`pull-requests: write` / `issues: write` to the publish job, whose prune step
+opens, updates and closes the "Contribute release retention pending" tracking
+issue, and `issues: write` to the failure-notification job that opens, updates
 and closes the "Convert pipeline failing" tracking issue, plus separate
 "Convert candidate pipeline failing" and "Convert push re-conversion failing"
 issues for `candidate` and push runs.
+
+After each publish, the prune step (`scripts/prune-releases.py`) reports which
+generated releases fall outside the retention policy — the newest 30 per
+channel, everything published in the last 14 days, and every tag a formula
+still pins are kept — and deletes candidates only when the repository variable
+`CONTRIBUTE_RELEASE_PRUNE` is `true`. The step is `continue-on-error`, so the
+publish job stays green even when it fails: with `--track-issue` it therefore
+keeps a "Contribute release retention pending" issue open while a dry run
+still counts candidates or the prune keeps failing, and closes it when a run
+finds nothing to prune or finishes deleting the backlog, so the signal cannot
+stay buried in a green run's step log. See
+[`runbooks/rollback.md`](runbooks/rollback.md#release-retention-and-pruning).
 
 `.github/workflows/convert-freshness.yml` runs daily and opens, updates and
 closes a "Convert pipeline stale" tracking issue when the newest scheduled
