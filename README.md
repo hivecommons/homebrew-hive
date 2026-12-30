@@ -284,7 +284,8 @@ inactivity disable silences it along with `convert.yml`; see
 runs the embedded `hive-contribute` wrapper against stub `apptainer`, `docker`,
 `podman` and `limactl` binaries; a stub `uname` reporting Darwin drives the
 macOS `auto` dispatch (docker → podman → Lima) on Linux. It needs only Python 3
-(the `ruby -c` case is skipped when Ruby is absent):
+(the `ruby -c` case is skipped when Ruby is absent, and the shellcheck lint of
+the rendered wrapper when shellcheck is absent; Tap CI installs shellcheck):
 
 ```sh
 python3 -m unittest discover -s scripts -p 'test_*.py' -v

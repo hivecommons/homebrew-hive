@@ -258,7 +258,6 @@ jobs:
           TAG: ${{ needs.resolve.outputs.tag }}
           VERSION: ${{ needs.resolve.outputs.version }}
           CHANNEL: ${{ needs.resolve.outputs.channel }}
-          DIGEST: ${{ needs.resolve.outputs.digest }}
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           FORMULA: ${{ needs.resolve.outputs.formula }}
           BINARY: ${{ needs.resolve.outputs.binary }}
@@ -271,7 +270,6 @@ jobs:
             --binary "$BINARY" \
             --channel "$CHANNEL" \
             --version "$VERSION" \
-            --digest "$DIGEST" \
             --image-ref "$IMAGE_REF" \
             --amd64-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/hive-contributor-amd64.sif" \
             --amd64-sha256 "$amd_sha" \
