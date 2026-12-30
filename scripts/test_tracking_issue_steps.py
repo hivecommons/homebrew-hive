@@ -12,7 +12,11 @@ convert.yml schedule itself going quiet and for the weekly drift workflows
 disabled the same way. For convert.yml the freshness check also requires a
 recent successful scheduled run, because a job that hits its timeout-minutes
 is cancelled rather than failed and notify-failure then writes nothing while
-every run times out (#523). The freshness sweep also fault-isolates its four
+every run times out (#523). A cancelled dispatch-triggered run (a job timeout
+or a superseded pending run in the per-channel concurrency group) has no such
+backstop — the sweep queries only scheduled runs and the candidate channel
+converts only via dispatch — so notify-failure reports it directly (#581). The
+freshness sweep also fault-isolates its four
 checks and reports its own failure through a "Convert freshness check failing"
 issue, because it is the only detector for those workflows and a single failed
 gh call used to abort it silently (#564). Each step is a hand-copied shell
@@ -397,6 +401,37 @@ class ConvertNotifyFailureTests(NotifyFailureBase):
         self.run_step("schedule", RESULTS="success cancelled skipped")
         self.assert_no_write()
 
+    def test_repository_dispatch_cancelled_reports(self):
+        """A cancelled promotion-triggered run has no freshness-sweep backstop (#581).
+
+        The sweep queries only `--event schedule`, and the candidate channel
+        converts only via dispatch, so a run cancelled by a job timeout or by
+        being superseded in the concurrency group would otherwise leave no
+        trace until the next dispatch arrives.
+        """
+        self.run_step("repository_dispatch", RESULTS="success cancelled skipped")
+        call = self.assert_only_write("issue create")
+        self.assertEqual(call.flag("--title"), self.title)
+        self.assertIn("cancelled", call.flag("--body"))
+
+    def test_repository_dispatch_cancelled_comments_on_an_open_issue(self):
+        self.existing_issue(31)
+        self.run_step("repository_dispatch", RESULTS="cancelled skipped skipped")
+        call = self.assert_only_write("issue comment")
+        self.assertEqual(call.argv[2], "31")
+        self.assertIn("cancelled", call.flag("--body"))
+
+    def test_workflow_dispatch_cancelled_reports(self):
+        """A manually dispatched run that times out is just as traceless (#581)."""
+        self.run_step("workflow_dispatch", RESULTS="success cancelled skipped")
+        self.assert_only_write("issue create")
+
+    def test_repository_dispatch_skipped_only_writes_nothing(self):
+        """A dispatch run that skipped build/publish found the digest already carried."""
+        self.existing_issue(31)
+        self.run_step("repository_dispatch", RESULTS="success skipped skipped")
+        self.assert_no_write()
+
     def test_any_failed_job_in_the_chain_reports(self):
         for results in ("failure skipped skipped", "success failure skipped", "success success failure"):
             with self.subTest(results=results):
@@ -422,6 +457,13 @@ class ConvertCandidateFailureTests(TrackingIssueStepBase):
         self.run_step("repository_dispatch", RESULTS="success failure skipped", CHANNEL="candidate")
         call = self.assert_only_write("issue create")
         self.assertEqual(call.flag("--title"), self.title)
+
+    def test_candidate_dispatch_cancelled_opens_its_own_issue(self):
+        """Candidate converts only via dispatch, so a cancelled promotion has no other detector (#581)."""
+        self.run_step("repository_dispatch", RESULTS="success cancelled skipped", CHANNEL="candidate")
+        call = self.assert_only_write("issue create")
+        self.assertEqual(call.flag("--title"), self.title)
+        self.assertIn("cancelled", call.flag("--body"))
 
     def test_scheduled_stable_success_keeps_the_candidate_issue_open(self):
         self.existing_issue(31)
