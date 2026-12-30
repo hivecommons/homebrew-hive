@@ -65,7 +65,7 @@ producer of formula updates.
    | `publish` / Validate generated formula like Tap CI (`brew style`, `brew audit --strict --new`, `brew install --build-from-source`, `<binary> --help`, `brew test`) | Generated formula or wrapper regression that `ruby -c` did not catch | Reproduce locally: `brew tap hivecommons/hive <checkout>`, then `brew style`, `brew audit --strict --new hivecommons/hive/contribute`, `brew install --build-from-source hivecommons/hive/contribute`, `brew test hivecommons/hive/contribute`. Fix `scripts/generate-formula.py` or `scripts/contribute-wrapper.sh.in` on a branch; the push to `main` reruns with `force` semantics. |
    | `resolve`, `build`, `publish`, or `notify-failure` / "The job running on runner ... has exceeded the maximum execution time of N minutes" | The job exceeded its `timeout-minutes` and was cancelled (`resolve` and `notify-failure` 10m, `build` 45m, `publish` 30m) | `build`: re-run the failed jobs; transient runner slowness often resolves. `publish`: re-run with `force=true` (below), because the release assets are usually already uploaded and "Re-run failed jobs" would fail with "refusing to clobber". If a job consistently exceeds the limit, raise its `timeout-minutes` in `convert.yml`. |
    | Commit step / `gh pr` | Token permissions or branch protection | Check the repository's Actions permissions; a maintainer must adjust them. |
-   | Commit step / `gh pr create` after the branch push (branch `generated/<formula>` updated, no PR opened) | Transient GitHub API error, or Actions no longer allowed to create PRs | The next cron run resumes this digest (the release has no generated PR yet) and reopens the PR; to recover sooner, re-run with `force=true` (below). If it fails again, check "Allow GitHub Actions to create and approve pull requests" in the repository settings (maintainer). |
+   | Commit step / `gh pr create` after the branch push (branch `generated/<formula>` updated, no PR opened) | Transient GitHub API error, or Actions no longer allowed to create PRs | The next cron run no longer reopens the PR: the branch push that preceded the failure already pins the tag on `generated/<formula>`, so `resolve` treats the release as done and skips (#570). Recover by re-running with `force=true` (below), which rebuilds, re-pushes the branch and opens the PR — or, without a rebuild, have a maintainer open the PR from the already-pushed branch: `gh pr create --repo hivecommons/homebrew-hive --head generated/<formula> --base main`. If `gh pr create` fails again, check "Allow GitHub Actions to create and approve pull requests" in the repository settings (maintainer). |
    | `publish` / Release held Tap CI run (`::warning::no action_required run appeared`) or the generated PR shows `Tap CI` as "action required" | GitHub held the PR's `Tap CI` run because the author is `github-actions[bot]`, and neither the self-release step nor `hive-ok-to-test.yml` approved it | See [Held Tap CI on generated PRs](#held-tap-ci-on-generated-prs). |
 
 3. If the schedule is silently disabled, re-enable it in the Actions tab (or
@@ -84,25 +84,34 @@ gh workflow run convert.yml --repo hivecommons/homebrew-hive \
 
 A manual `force=true` run replaces the release's SIF assets even when a
 formula or generated PR already pins them, and a rebuilt SIF never matches the
-old checksum. Check everywhere a push run would keep the assets (use
-`Formula/contribute-candidate.rb`, the `generated/contribute-candidate` branch
-and the `contribute-candidate-<digest12>` tag for the candidate channel):
+old checksum. Check everywhere a non-force run would keep the assets or treat
+the release as already done: the formula on `main`, the formula on the
+`generated/<formula>` branch, and any generated PR (any state) from the
+long-lived head or a legacy per-tag head (use `Formula/contribute-candidate.rb`,
+the `generated/contribute-candidate` branch and the
+`generated/contribute-candidate-<digest12>` legacy head for the candidate
+channel):
 
 ```sh
-git fetch origin main
+git fetch origin main generated/contribute
 git show origin/main:Formula/contribute.rb | grep -F "/releases/download/contribute-<digest12>/"
-gh pr list --repo hivecommons/homebrew-hive --head generated/contribute \
-  --state all --limit 100 --json title \
-  --jq '[.[] | select(.title | endswith(" contribute-<digest12>"))] | length'
+git show origin/generated/contribute:Formula/contribute.rb | grep -F "/releases/download/contribute-<digest12>/"
+for head in generated/contribute "generated/contribute-<digest12>"; do
+  gh api --paginate --slurp \
+    "repos/hivecommons/homebrew-hive/pulls?head=hivecommons:${head}&state=all&per_page=100" |
+    jq '[.[][] | select(.title | endswith(" contribute-<digest12>"))] | length'
+done
 ```
 
-A match from the first command, or a count above zero from the second, means
-the assets are already served: new installs of that formula fail checksum
-verification from the moment the assets are replaced until the generated PR
-merges, so have a maintainer ready to merge it. The `gh pr list` filter is the
-one the workflow's publish step uses, so it also catches a generated PR that
-carries the tag while `main` does not pin it yet (#510). If the run fails after "Publish release assets",
-run it again with `force=true` until it opens that PR.
+A match from either `git show`, or a count above zero from either head's
+query, means the assets are already served: new installs of that formula fail
+checksum verification from the moment the assets are replaced until the
+generated PR merges, so have a maintainer ready to merge it. These are the
+same pinned and carriage checks the workflow's `resolve` and publish steps
+use (`--paginate` walks every PR of the head, not just the newest 100), so
+they also catch a generated PR that carries the tag while `main` does not pin
+it yet (#510). If the run fails after "Publish release assets", run it again
+with `force=true` until it opens that PR.
 
 Do not use `force=true` while upstream `stable` points at a known-bad digest;
 follow [rollback.md](rollback.md) first.
