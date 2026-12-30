@@ -208,8 +208,10 @@
         # Only install cleanup after start succeeds: a name collision must
         # never stop another invocation's instance.
         # Reached only through the EXIT trap below (and handed to the Lima
-        # guest via `declare -f`), which shellcheck cannot track.
-        # shellcheck disable=SC2317
+        # guest via `declare -f`), which shellcheck cannot track: SC2317
+        # flags the body as unreachable and, on shellcheck >= 0.10, SC2329
+        # flags the definition as never invoked.
+        # shellcheck disable=SC2317,SC2329
         cleanup_instance() {
           [[ -z "$attach_pid" ]] || kill "$attach_pid" 2>/dev/null || true
           # A failed stop leaves the instance running under the same name, so
