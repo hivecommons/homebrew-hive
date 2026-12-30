@@ -6,7 +6,7 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261229.203912.4f309608494f"
+  version "20261230.195118.4f309608494f"
   sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
   license "Apache-2.0"
 
@@ -33,15 +33,16 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261229.203912.4f309608494f"
+      WRAPPER_VERSION="20261230.195118.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
-      IMAGE_DIGEST="sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
       # Interactive Apptainer attaches to the tmux session the contributor
       # image creates inside the instance; the name is the image-side contract.
       TMUX_SESSION="contributor"
-      TMUX_WAIT_SECONDS=60
+      # How long interactive mode waits for that session before giving up;
+      # overridable for slow machines and cold caches.
+      TMUX_WAIT_SECONDS="${TMUX_WAIT_SECONDS:-60}"
 
       usage() {
         cat <<USAGE
@@ -59,12 +60,15 @@ class Contribute < Formula
         The Lima path forwards the same environment and mounts as native apptainer;
         interactive Apptainer starts an instance and attaches to its tmux pane.
         Set CONTRIBUTOR_MODE=headless for non-TTY use.
+        Interactive mode waits up to TMUX_WAIT_SECONDS (default 60) for the relay's
+        tmux pane; on timeout it exits 1 and suggests a headless re-run.
         The host home must be shared into the VM at the same path AND writable
         (create the VM with --mount-writable; Lima's default home share is read-only).
 
       Required for real relay use: HIVE_REGISTRATION_TOKEN. Optional: HIVE_HUB,
       AGENT_BACKEND, AGENT_MODEL, AGENT_REASONING_EFFORT, CONTRIBUTOR_MODE,
-      HIVE_WORKSPACE_DIR, GH_TOKEN, backend provider API keys, and CLI credential dirs.
+      HIVE_WORKSPACE_DIR, GH_TOKEN, backend provider API keys, CLI credential dirs,
+      and TMUX_WAIT_SECONDS (interactive pane wait; default 60).
 
       ~/.ssh and ~/.config/gh are NOT mounted by default. Git inside the container
       uses HTTPS with the forwarded GH_TOKEN (or GITHUB_TOKEN); without one,
@@ -149,6 +153,10 @@ class Contribute < Formula
       # provided later (e.g. by the relay) is picked up; with no token it prints
       # nothing and git falls through to its normal behaviour.
       git_https_env() {
+        # The helper below is single-quoted on purpose: $t and $GH_TOKEN are
+        # its own variables, evaluated by git inside the container at
+        # credential time, never by this wrapper.
+        # shellcheck disable=SC2016
         printf '%s=%s\n' \
           GIT_CONFIG_COUNT 1 \
           GIT_CONFIG_KEY_0 'credential.https://github.com.helper' \
@@ -236,6 +244,11 @@ class Contribute < Formula
         apptainer instance start "${apptainer_args[@]}" "$image" "$name" || exit $?
         # Only install cleanup after start succeeds: a name collision must
         # never stop another invocation's instance.
+        # Reached only through the EXIT trap below (and handed to the Lima
+        # guest via `declare -f`), which shellcheck cannot track: SC2317
+        # flags the body as unreachable and, on shellcheck >= 0.10, SC2329
+        # flags the definition as never invoked.
+        # shellcheck disable=SC2317,SC2329
         cleanup_instance() {
           [[ -z "$attach_pid" ]] || kill "$attach_pid" 2>/dev/null || true
           # A failed stop leaves the instance running under the same name, so
@@ -284,7 +297,11 @@ class Contribute < Formula
           fi
           sleep 1
         done
-        echo "hive-contribute: timed out waiting for the $TMUX_SESSION tmux session." >&2
+        # The relay is alive but never created its pane, and cleanup below
+        # stops the instance, so name the wait, the headless re-run that shows
+        # the relay's output, where its state survives, and the knob that
+        # raises the wait — instead of a bare exit with no way out.
+        echo "hive-contribute: timed out after ${TMUX_WAIT_SECONDS}s waiting for the $TMUX_SESSION tmux session (the relay was alive but never created its pane; the instance has been stopped). Re-run with CONTRIBUTOR_MODE=headless to see the relay's output in the foreground, and check $state_dir/home for state it wrote; TMUX_WAIT_SECONDS raises the wait." >&2
         exit 1
       }
 
@@ -296,6 +313,9 @@ class Contribute < Formula
           exec apptainer run --pwd /home/dev "${apptainer_args[@]}" "$SIF_PATH" "$@"
         fi
         apptainer_interactive "$SIF_PATH" "$@"
+        # Unreachable while apptainer_interactive exits on every path; this
+        # only guards a future edit that makes it return.
+        # shellcheck disable=SC2317
         exit $?
       }
 
@@ -368,16 +388,23 @@ class Contribute < Formula
           printf 'export %s=%q\n' "$name" "${!name}"
         done < <(compgen -e APPTAINERENV_) >"$lima_env_file"
         if [[ "${CONTRIBUTOR_MODE:-interactive}" == headless ]]; then
+          # $1/$@ below belong to the guest bash -c shell, not this wrapper.
+          # shellcheck disable=SC2016
           limactl shell apptainer bash -c '. "$1"; shift; exec apptainer "$@"' _ "$lima_env_file" run --pwd /home/dev "${apptainer_args[@]}" "docker://$IMAGE_REF" "$@" || status=$?
         else
           # Transfer the shared lifecycle code and bind array along with the
           # environment; secrets remain in the private file, never in argv.
-          declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS >>"$lima_env_file"
-          declare -f apptainer_interactive >>"$lima_env_file"
-          # Mark the guest so shared code can tell where it runs: the
-          # failed-stop hint must prefix `limactl shell apptainer` to name a
-          # command the macOS user can run from the host.
-          printf 'export HIVE_LIMA_GUEST=1\n' >>"$lima_env_file"
+          {
+            # state_dir rides along for the timeout hint's diagnostic path.
+            declare -p apptainer_args TMUX_SESSION TMUX_WAIT_SECONDS state_dir
+            declare -f apptainer_interactive
+            # Mark the guest so shared code can tell where it runs: the
+            # failed-stop hint must prefix `limactl shell apptainer` to name a
+            # command the macOS user can run from the host.
+            printf 'export HIVE_LIMA_GUEST=1\n'
+          } >>"$lima_env_file"
+          # $1/$@ below belong to the guest bash -c shell, not this wrapper.
+          # shellcheck disable=SC2016
           limactl shell apptainer bash -c '. "$1"; shift; apptainer_interactive "$@"' _ "$lima_env_file" "docker://$IMAGE_REF" "$@" || status=$?
         fi
         rm -f "$lima_env_file"
@@ -522,6 +549,10 @@ class Contribute < Formula
       your terminal to the contributor tmux session; detaching stops the instance.
       HIVE_CONTAINER_NAME overrides its default name, hive-contributor.
       Set CONTRIBUTOR_MODE=headless for non-TTY use (foreground apptainer run).
+      If the relay never creates its tmux pane, the wrapper exits 1 after
+      TMUX_WAIT_SECONDS (default 60, overridable) and prints how to re-run
+      headless to see the relay's output; state it wrote persists under
+      HIVE_CONTRIBUTE_STATE_DIR/home (default ~/.local/state/hive/contribute/home).
 
       The wrapper does not claim automatic KVM/gVisor confinement for Apptainer.
       gVisor is only used when Docker/Podman is selected with
@@ -543,7 +574,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261229.203912.4f309608494f",
+      "hive-contribute 20261230.195118.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
