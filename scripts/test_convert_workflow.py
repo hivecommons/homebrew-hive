@@ -169,6 +169,19 @@ class PruneStepTests(unittest.TestCase):
         self.assertIn("MIN_AGE_DAYS: ${{ vars.CONTRIBUTE_RELEASE_MIN_AGE_DAYS || '14' }}", step)
         self.assertIn("PRUNE: ${{ vars.CONTRIBUTE_RELEASE_PRUNE }}", step)
 
+    def test_the_outcome_is_tracked_in_an_issue(self):
+        """The step is continue-on-error and its job stays green, so without
+        --track-issue the dry-run backlog and prune failures reach no one (#565)."""
+        for value in ("", "true"):
+            with self.subTest(PRUNE=repr(value)):
+                self.assertIn("--track-issue", run_prune_step(PRUNE=value))
+
+    def test_the_publish_job_can_write_issues(self):
+        """prune-releases.py opens the retention tracking issue with the job's token."""
+        text = CONVERT_YML.read_text()
+        job = re.search(r"(?ms)^  publish:\n(.*?)(?=^  \S|\Z)", text).group(1)
+        self.assertIn("issues: write", job)
+
 
 def step_script(name: str) -> str:
     """Return the dedented `run: |` shell of the named step in convert.yml."""

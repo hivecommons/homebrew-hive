@@ -97,6 +97,12 @@ check the "Prune old generated releases" step log: a deletion failure prints
 `deleted N of M prune candidates; not deleted: <tags>` before the error, and
 the next publishing run plans them again.
 
+The prune also keeps a `Contribute release retention pending` issue open while
+a dry run counts candidates or the prune keeps failing, and closes it when a
+run finds nothing to prune. While that issue is open,
+`CONTRIBUTE_RELEASE_PRUNE` is not `true` and nothing is being deleted; its
+body carries the same per-channel counts as the step log.
+
 A pruned release and its tag are gone: Option A cannot restore a formula that
 points at one, and old formula URLs return 404. To roll back to a pruned
 digest, use Option B after upstream points the channel at that digest; the
