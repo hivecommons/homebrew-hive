@@ -153,7 +153,10 @@ and B alone do not fix this, because every later conversion, including a
    `brew update && brew upgrade hivecommons/hive/contribute` replaces the bad
    wrapper. The `image=` digest does not identify the script, so check that
    `hive-contribute --wrapper-version` reports the new version and that the
-   failing behaviour is gone.
+   failing behaviour is gone. When a regeneration re-ships wrapper changes,
+   the release notes and the generated PR body list them under a
+   `Wrapper changes shipped by this regeneration (WRAPPER_VERSION …)` heading,
+   which maps a version to the commits it carries.
 
 If users need relief before the revert can merge, apply
 [Option A](#option-a-revert-the-generated-formula-fastest) as well. The script

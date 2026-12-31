@@ -277,12 +277,17 @@ replaces them. It:
    carried or pinned is resumed instead;
 3. builds `amd64` and `arm64` SIF assets on native GitHub runners;
 4. refuses assets at or above GitHub's 2 GB release-asset limit;
-5. publishes a `contribute-<digest>` release (or `contribute-candidate-<digest>`);
+5. publishes a `contribute-<digest>` release (or `contribute-candidate-<digest>`)
+   whose notes also list, under a `Wrapper changes shipped by this
+   regeneration (WRAPPER_VERSION …)` heading, the generator, wrapper-template
+   and workflow commits on `main` since the last formula commit when a
+   regeneration re-ships wrapper behaviour under an unchanged tag;
 6. regenerates the formula with per-arch URLs and SHA-256 values;
 7. validates the generated formula with the same commands as `Tap CI`
    (`brew style`, `brew audit --strict --new`, `brew install
    --build-from-source`, `brew test`) against the just-published release;
-8. opens a PR for the generated formula.
+8. opens a PR for the generated formula, whose body carries the same wrapper
+   change list and `WRAPPER_VERSION` as the release notes.
 
 The workflow pins third-party GitHub Actions by full commit SHA and grants
 write scopes per job: `actions: write` / `contents: write` /

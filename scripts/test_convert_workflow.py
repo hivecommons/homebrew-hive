@@ -5,12 +5,15 @@ shell functions out of the workflow text, substitute the environment the shell
 would, and run them through the real `jq` against fixture `gh api` output.
 They guard the stale-PR sweep that once matched the candidate channel's
 long-lived branch because `generated/contribute-candidate` starts with
-`generated/contribute-`, and the carriage search that decides whether an
-existing release was ever carried (#392, #570).
+`generated/contribute-`, the carriage search that decides whether an
+existing release was ever carried (#392, #570), and the wrapper-change
+section a regeneration must add to its release notes and PR body so a
+re-shipped wrapper under an unchanged tag leaves a public record (#590).
 """
 
 from __future__ import annotations
 
+import argparse
 import hashlib
 import importlib.util
 import json
@@ -337,6 +340,8 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
                      force: str = "true", resume: str = "") -> tuple[list[str], str]:
     """Run 'Publish release assets' for an existing release with gh stubbed.
 
+    The step runs inside a real git repo holding the pinned formula commit,
+    because it reads the formula's history to list wrapper changes (#590).
     Return the `gh release` subcommands it ran and the amd64 checksum left in
     dist/, which is what 'Generate formula' reads next.
     """
@@ -346,7 +351,7 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
         gh = root / "bin" / "gh"
         gh.write_text(
             "#!/usr/bin/env bash\n"
-            'echo "$2" >> "$GH_LOG"\n'
+            'printf "%s\\n" "$*" >> "$GH_LOG"\n'
             'if [ "$2" = download ]; then echo published > dist/hive-contributor-amd64.sif.sha256; fi\n'
             'if [ "$1" = api ]; then\n'
             '  if [[ "$*" == *":generated/$FORMULA-"* ]]; then printf "[%s]" "$LEGACY_PRS"\n'
@@ -361,6 +366,10 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
         (root / "Formula" / "contribute.rb").write_text(
             f'url "https://github.com/o/r/releases/download/{pinned_tag}/hive-contributor-amd64.sif"\n'
         )
+        git("init", "-q", cwd=root)
+        git("add", "Formula", cwd=root)
+        git("-c", "user.name=t", "-c", "user.email=t@example.com",
+            "commit", "-qm", "formula", cwd=root)
         subprocess.run(
             ["bash", "-c", step_script("Publish release assets")],
             cwd=tmp,
@@ -369,6 +378,7 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
                  "GITHUB_REPOSITORY": "o/r", "GITHUB_EVENT_NAME": event, "TAG": tag,
                  "GH_REPO": "o/r", "FORMULA": "contribute", "CHANNEL": "stable", "DIGEST": "sha256:x",
                  "IMAGE_REF": "image@sha256:x", "FORCE": force, "RESUME": resume,
+                 "VERSION": "0123456789ab",
                  "CHANNEL_PRS": json.dumps(channel_prs or []),
                  "LEGACY_PRS": json.dumps(legacy_prs or [])},
             capture_output=True,
@@ -379,7 +389,12 @@ def run_publish_step(event: str, pinned_tag: str, tag: str = "contribute-0123456
                 (root / "dist" / "hive-contributor-amd64.sif.sha256").read_text().strip())
 
 
-@unittest.skipUnless(shutil.which("jq"), "jq is required")
+def git(*args: str, cwd: Path) -> None:
+    """Run git quietly in cwd; test fixtures never need its output."""
+    subprocess.run(["git", *args], cwd=cwd, check=True, capture_output=True, text=True)
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("git"), "jq and git are required")
 class PublishServedReleaseTests(unittest.TestCase):
     """Assets whose checksums a formula or generated PR pins are never replaced."""
 
@@ -448,6 +463,221 @@ class PublishServedReleaseTests(unittest.TestCase):
 
         self.assertEqual(carried_body("Publish release assets"),
                          carried_body("Check for existing release"))
+
+
+# Serves the fixture history's commit shas to the carried() search (always
+# empty: nothing carried the tag) and honours $RELEASE_EXISTS for the
+# release-exists branch, logging every call's full argv for note assertions.
+NOTES_GH_STUB = """#!/usr/bin/env bash
+printf '%s\\n' "$*" >> "$GH_LOG"
+case "$1 $2" in
+  "release view")
+    [ "${RELEASE_EXISTS:-0}" = 1 ] && exit 0
+    echo "release not found" >&2; exit 1 ;;
+  "release download")
+    echo published > dist/hive-contributor-amd64.sif.sha256 ;;
+  "release upload"|"release edit"|"release create") ;;
+  "api --paginate") printf '[]' ;;
+  *) echo "unexpected gh call: $*" >&2; exit 2 ;;
+esac
+"""
+
+
+def parse_github_output(text: str) -> dict[str, str]:
+    """Parse a $GITHUB_OUTPUT file, including heredoc (<<EOF) multi-line values."""
+    outputs: dict[str, str] = {}
+    lines = text.splitlines()
+    i = 0
+    while i < len(lines):
+        if "<<" in lines[i]:
+            key, delimiter = lines[i].split("<<", 1)
+            value: list[str] = []
+            i += 1
+            while i < len(lines) and lines[i] != delimiter:
+                value.append(lines[i])
+                i += 1
+            outputs[key] = "\n".join(value)
+        elif "=" in lines[i]:
+            key, value = lines[i].split("=", 1)
+            outputs[key] = value
+        i += 1
+    return outputs
+
+
+def run_publish_for_notes(history: list[tuple[str, dict[str, str]]],
+                          release_exists: bool = True) -> tuple[str, dict[str, str], list[str]]:
+    """Run 'Publish release assets' over a fixture main history with gh stubbed.
+
+    history entries are (message, {path: content}) committed in order, so the
+    repo's HEAD plays the pushed main tip the workflow checks out. Return the
+    stubbed gh call log (full argv, one call per line), the step's
+    GITHUB_OUTPUT, and the commit shas in history order.
+    """
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        git("init", "-q", cwd=root)
+        shas: list[str] = []
+        for message, files in history:
+            for path, content in files.items():
+                target = root / path
+                target.parent.mkdir(parents=True, exist_ok=True)
+                target.write_text(content)
+            git("add", "-A", cwd=root)
+            git("-c", "user.name=t", "-c", "user.email=t@example.com",
+                "commit", "-qm", message, cwd=root)
+            shas.append(subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                       capture_output=True, text=True).stdout.strip())
+        (root / "bin").mkdir()
+        gh = root / "bin" / "gh"
+        gh.write_text(NOTES_GH_STUB)
+        gh.chmod(0o755)
+        (root / "dist").mkdir()
+        (root / "dist" / "hive-contributor-amd64.sif").write_text("sif")
+        (root / "dist" / "hive-contributor-amd64.sif.sha256").write_text("rebuilt\n")
+        out = root / "output"
+        out.write_text("")
+        proc = subprocess.run(
+            ["bash", "-c", step_script("Publish release assets")],
+            cwd=root,
+            env={**os.environ, "PATH": f"{root / 'bin'}:{os.environ['PATH']}",
+                 "GH_LOG": str(root / "log"), "GITHUB_OUTPUT": str(out),
+                 "GITHUB_REPOSITORY": "o/r", "GH_REPO": "o/r", "GITHUB_EVENT_NAME": "push",
+                 "TAG": "contribute-0123456789ab", "CHANNEL": "stable", "DIGEST": "sha256:x",
+                 "IMAGE_REF": "image@sha256:x", "FORCE": "true", "RESUME": "",
+                 "FORMULA": "contribute", "VERSION": "0123456789ab",
+                 "RELEASE_EXISTS": "1" if release_exists else "0"},
+            capture_output=True,
+            text=True,
+        )
+        assert proc.returncode == 0, proc.stderr
+        log = (root / "log").read_text() if (root / "log").exists() else ""
+        return log, parse_github_output(out.read_text()), shas
+
+
+@unittest.skipUnless(shutil.which("jq") and shutil.which("git"), "jq and git are required")
+class WrapperNotesTests(unittest.TestCase):
+    """A regeneration under an unchanged tag must say which wrapper changes it
+    ships and which WRAPPER_VERSION carries them (#590): the release body and
+    the generated PR used to stay digest-only boilerplate no matter how many
+    wrapper changes the formula re-shipped under the same tag."""
+
+    FORMULA_COMMIT = ("tap: generate stable contribute formula",
+                      {"Formula/contribute.rb":
+                       'url "https://github.com/o/r/releases/download/contribute-ffffffffffff/'
+                       'hive-contributor-amd64.sif"\n'})
+
+    def run_for_notes(self, history: list[tuple[str, dict[str, str]]],
+                      release_exists: bool = True) -> tuple[str, dict[str, str], list[str]]:
+        return run_publish_for_notes(history, release_exists)
+
+    def test_notes_list_wrapper_commits_since_the_last_formula_commit(self):
+        log, outputs, shas = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            self.FORMULA_COMMIT,
+            ("wrapper: give the interactive tmux timeout a way out (#572)",
+             {"scripts/contribute-wrapper.sh.in": "TMUX_WAIT_SECONDS=60\n"}),
+            ("docs: unrelated change", {"docs.md": "x\n"}),
+        ])
+        self.assertIn("Wrapper changes shipped by this regeneration (WRAPPER_VERSION ", log)
+        self.assertIn(
+            "- [wrapper: give the interactive tmux timeout a way out (#572)]"
+            f"(https://github.com/o/r/commit/{shas[2]})", log)
+        # A commit that touched none of the push-trigger paths is not listed.
+        self.assertNotIn("docs: unrelated change", log)
+        self.assertEqual(
+            outputs["wrapper_commits"],
+            f"- [wrapper: give the interactive tmux timeout a way out (#572)]"
+            f"(https://github.com/o/r/commit/{shas[2]})")
+
+    def test_generator_and_workflow_commits_count_as_wrapper_changes(self):
+        log, _, shas = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            self.FORMULA_COMMIT,
+            ("ci: regenerate notes format", {".github/workflows/convert.yml": "name: x\n"}),
+            ("gen: new resource block", {"scripts/generate-formula.py": "pass\n"}),
+        ])
+        for index, title in ((2, "ci: regenerate notes format"), (3, "gen: new resource block")):
+            self.assertIn(f"- [{title}](https://github.com/o/r/commit/{shas[index]})", log)
+
+    def test_wrapper_commits_already_in_the_last_formula_are_not_relisted(self):
+        # The cut is the last formula commit on main: a change an earlier
+        # generated formula already shipped must not be listed again.
+        log, outputs, _ = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            ("wrapper: give the interactive tmux timeout a way out (#572)",
+             {"scripts/contribute-wrapper.sh.in": "TMUX_WAIT_SECONDS=60\n"}),
+            self.FORMULA_COMMIT,
+        ])
+        self.assertNotIn("Wrapper changes", log)
+        self.assertNotIn("(#572)", log)
+        self.assertEqual(outputs["wrapper_commits"], "")
+
+    def test_no_wrapper_commits_keeps_the_digest_boilerplate(self):
+        log, _, _ = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            self.FORMULA_COMMIT,
+            ("docs: unrelated change", {"docs.md": "x\n"}),
+        ])
+        self.assertNotIn("Wrapper changes", log)
+        self.assertIn("Hive contributor stable converted to Apptainer SIF.", log)
+        self.assertIn("Digest: sha256:x", log)
+
+    def test_first_publication_without_formula_history_stays_boilerplate(self):
+        # No formula commit has ever landed, so nothing was published and no
+        # upgrade can be surprised by a wrapper change; with no bound to list
+        # against, the notes stay digest-only.
+        log, outputs, _ = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            ("wrapper: give the interactive tmux timeout a way out (#572)",
+             {"scripts/contribute-wrapper.sh.in": "TMUX_WAIT_SECONDS=60\n"}),
+        ], release_exists=False)
+        self.assertNotIn("Wrapper changes", log)
+        self.assertEqual(outputs["wrapper_commits"], "")
+
+    def test_new_release_from_a_push_also_lists_wrapper_changes(self):
+        # A push run publishing a brand-new tag still delivers wrapper
+        # changes to upgrading users, so the created release lists them too.
+        log, _, _ = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            self.FORMULA_COMMIT,
+            ("wrapper: give the interactive tmux timeout a way out (#572)",
+             {"scripts/contribute-wrapper.sh.in": "TMUX_WAIT_SECONDS=60\n"}),
+        ], release_exists=False)
+        self.assertIn("release create", log)
+        self.assertIn("Wrapper changes shipped by this regeneration (WRAPPER_VERSION ", log)
+
+    def test_quoted_wrapper_version_is_the_one_the_formula_gets(self):
+        # The notes' WRAPPER_VERSION is composed in the publish step while
+        # generate-formula.py derives the formula's own version from
+        # --generated-at; both must agree or the notes quote a version
+        # `hive-contribute --wrapper-version` never prints.
+        _, outputs, _ = self.run_for_notes([
+            ("base", {"README.md": "tap\n"}),
+            self.FORMULA_COMMIT,
+            ("wrapper: give the interactive tmux timeout a way out (#572)",
+             {"scripts/contribute-wrapper.sh.in": "TMUX_WAIT_SECONDS=60\n"}),
+        ])
+        gen = load_generator()
+        expected = gen.formula_version(argparse.Namespace(
+            generated_at=outputs["generated_at"], version="0123456789ab"))
+        self.assertEqual(outputs["wrapper_version"], expected)
+        self.assertRegex(expected, r"^\d{8}\.\d{6}\.0123456789ab$")
+
+    def test_the_formula_version_comes_from_the_notes_stamp(self):
+        # 'Generate formula' must pass the stamp the notes quoted, not its
+        # own `date`, or the version drifts from the one in the notes.
+        self.assertIn('--generated-at "$GENERATED_AT"', step_script("Generate formula"))
+        self.assertIn("GENERATED_AT: ${{ steps.release.outputs.generated_at }}",
+                      CONVERT_YML.read_text())
+
+    def test_the_publish_checkout_has_full_history(self):
+        # git log needs the history the notes list commits from; the default
+        # depth-1 checkout would silently find no formula commit and drop
+        # the wrapper section from every publication.
+        text = CONVERT_YML.read_text()
+        job = re.search(r"(?ms)^  publish:\n(.*?)(?=^  \S|\Z)", text).group(1)
+        checkout = re.search(r"- name: Checkout tap\n(.*?)- name: ", job, re.S).group(1)
+        self.assertIn("fetch-depth: 0", checkout)
 
 
 class InstallApptainerStepTests(unittest.TestCase):
@@ -612,14 +842,14 @@ class CommitFormulaStepTests(unittest.TestCase):
     def fixture(self, name: str, payload) -> None:
         (self.root / name).write_text(json.dumps(payload))
 
-    def run_step(self) -> dict[str, str]:
+    def run_step(self, **extra_env: str) -> dict[str, str]:
         out = self.root / "output"
         out.write_text("")
         script = step_script(COMMIT_STEP).replace("${{ steps.release.outputs.url }}", "https://example/release")
         proc = subprocess.run(
             ["bash", "-c", script], cwd=self.work, capture_output=True, text=True,
             env={**self.env, "GITHUB_OUTPUT": str(out), "TAG": "contribute-0123456789ab",
-                 "CHANNEL": "stable", "DIGEST": "sha256:x", "FORMULA": "contribute"},
+                 "CHANNEL": "stable", "DIGEST": "sha256:x", "FORMULA": "contribute", **extra_env},
         )
         self.assertEqual(proc.returncode, 0, proc.stderr)
         return dict(line.split("=", 1) for line in out.read_text().splitlines())
@@ -669,6 +899,30 @@ class CommitFormulaStepTests(unittest.TestCase):
         self.assertEqual(len(closes), 1, closes)
         self.assertTrue(closes[0].startswith("pr close 5 --delete-branch"), closes[0])
         self.assertIn("Superseded by #77", closes[0])
+
+    def test_pr_body_lists_wrapper_changes_when_the_run_ships_them(self):
+        # The generated PR is the other place a triaging operator looks for
+        # what a regeneration shipped under an unchanged tag (#590); its body
+        # must carry the same section and WRAPPER_VERSION as the notes.
+        self.formula.write_text("new\n")
+        self.run_step(
+            WRAPPER_VERSION="20261231.101500.0123456789ab",
+            WRAPPER_COMMITS="- [wrapper: give the interactive tmux timeout a way out (#572)]"
+                            "(https://github.com/o/r/commit/abc123)")
+        creates = [c for c in logged_calls(self.root) if c.startswith("pr create")]
+        self.assertEqual(len(creates), 1, creates)
+        self.assertIn("Wrapper changes shipped by this regeneration "
+                      "(WRAPPER_VERSION 20261231.101500.0123456789ab):", creates[0])
+        self.assertIn("[wrapper: give the interactive tmux timeout a way out (#572)]"
+                      "(https://github.com/o/r/commit/abc123)", creates[0])
+
+    def test_pr_body_stays_digest_only_without_wrapper_changes(self):
+        self.formula.write_text("new\n")
+        self.run_step()
+        creates = [c for c in logged_calls(self.root) if c.startswith("pr create")]
+        self.assertEqual(len(creates), 1, creates)
+        self.assertNotIn("Wrapper changes", creates[0])
+        self.assertIn("Image digest: sha256:x", creates[0])
 
 
 @unittest.skipUnless(shutil.which("jq"), "jq is required")

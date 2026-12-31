@@ -226,6 +226,10 @@ jobs:
     steps:
       - name: Checkout tap
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Full history: the release notes list the generator/wrapper commits
+          # since the last formula commit on main (#590).
+          fetch-depth: 0
 
       - name: Download SIF artifacts
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -245,6 +249,7 @@ jobs:
           FORCE: ${{ github.event.inputs.force || (github.event_name == 'push' && 'true') || 'false' }}
           RESUME: ${{ needs.resolve.outputs.resume }}
           FORMULA: ${{ needs.resolve.outputs.formula }}
+          VERSION: ${{ needs.resolve.outputs.version }}
         run: |
           set -euo pipefail
           owner=${GH_REPO%%/*}
@@ -258,7 +263,44 @@ jobs:
               "repos/${GH_REPO}/pulls?head=${owner}:$1&state=all&per_page=100" |
               jq '[.[][] | select(.title | endswith(" " + env.TAG))] | length'
           }
+          # A regeneration can re-ship wrapper behaviour under an unchanged
+          # release tag: the formula version grows, `brew upgrade` delivers
+          # the new wrapper, but the release body and the generated PR used
+          # to say only "converted to Apptainer SIF" (#590). Quote the
+          # WRAPPER_VERSION this run generates and the commits on main that
+          # changed the generator, the wrapper template or this workflow
+          # since the last formula commit on main (the newest state tap
+          # users could have installed), so upgrades and the rollback
+          # runbook's `--wrapper-version` check have a public record.
+          generated_at="$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+          # The formula version generate-formula.py derives from
+          # --generated-at (YYYYMMDD.HHMMSS.<digest>), composed the same way
+          # here so the notes quote exactly what --wrapper-version prints.
+          wrapper_version="${generated_at:0:4}${generated_at:5:2}${generated_at:8:2}.${generated_at:11:2}${generated_at:14:2}${generated_at:17:2}.${VERSION}"
+          wrapper_commits=""
+          if ! last_gen=$(git log -1 --format=%H HEAD -- "Formula/${FORMULA}.rb" 2>/dev/null); then
+            echo "::warning::could not read the formula's git history; notes will not list wrapper changes"
+            last_gen=""
+          fi
+          if [ -n "$last_gen" ]; then
+            wrapper_commits=$(git log --reverse \
+              --format="- [%s](https://github.com/${GITHUB_REPOSITORY}/commit/%H)" \
+              "${last_gen}..HEAD" \
+              -- scripts/generate-formula.py scripts/contribute-wrapper.sh.in .github/workflows/convert.yml \
+              2>/dev/null) || wrapper_commits=""
+          fi
           notes=$(printf 'Hive contributor %s converted to Apptainer SIF.\n\nImage: %s\nDigest: %s' "$CHANNEL" "$IMAGE_REF" "$DIGEST")
+          if [ -n "$wrapper_commits" ]; then
+            notes=$(printf '%s\n\nWrapper changes shipped by this regeneration (WRAPPER_VERSION %s):\n%s' \
+              "$notes" "$wrapper_version" "$wrapper_commits")
+          fi
+          {
+            echo "generated_at=$generated_at"
+            echo "wrapper_version=$wrapper_version"
+            echo "wrapper_commits<<EOF"
+            printf '%s\n' "$wrapper_commits"
+            echo "EOF"
+          } >> "$GITHUB_OUTPUT"
           if gh release view "$TAG" >/dev/null 2>&1; then
             # RESUME: resolve found this release stranded with no generated PR
             # and no formula pointing at its assets.
@@ -308,6 +350,10 @@ jobs:
           IMAGE_REF: ${{ needs.resolve.outputs.image_ref }}
           FORMULA: ${{ needs.resolve.outputs.formula }}
           BINARY: ${{ needs.resolve.outputs.binary }}
+          # The stamp the release notes quoted as WRAPPER_VERSION (#590):
+          # deriving the version from it keeps notes, PR body and formula
+          # saying the same version.
+          GENERATED_AT: ${{ steps.release.outputs.generated_at }}
         run: |
           set -euo pipefail
           amd_sha=$(cut -d' ' -f1 dist/hive-contributor-amd64.sif.sha256)
@@ -317,6 +363,7 @@ jobs:
             --binary "$BINARY" \
             --channel "$CHANNEL" \
             --version "$VERSION" \
+            --generated-at "$GENERATED_AT" \
             --image-ref "$IMAGE_REF" \
             --amd64-url "https://github.com/${GITHUB_REPOSITORY}/releases/download/${TAG}/hive-contributor-amd64.sif" \
             --amd64-sha256 "$amd_sha" \
@@ -377,6 +424,8 @@ jobs:
           CHANNEL: ${{ needs.resolve.outputs.channel }}
           DIGEST: ${{ needs.resolve.outputs.digest }}
           FORMULA: ${{ needs.resolve.outputs.formula }}
+          WRAPPER_VERSION: ${{ steps.release.outputs.wrapper_version }}
+          WRAPPER_COMMITS: ${{ steps.release.outputs.wrapper_commits }}
         run: |
           set -euo pipefail
           if [ -z "$(git status --porcelain -- "Formula/${FORMULA}.rb")" ]; then
@@ -396,6 +445,13 @@ jobs:
           git push --force origin "$branch"
           title="✨ tap: generated ${FORMULA} formula ${TAG}"
           body=$(printf 'Generated Formula/%s.rb for %s.\n\nImage digest: %s\nRelease: %s' "$FORMULA" "$TAG" "$DIGEST" "${{ steps.release.outputs.url }}")
+          if [ -n "${WRAPPER_COMMITS:-}" ]; then
+            # Same section the release notes carry (#590): the PR is the
+            # other place a triaging operator looks for what a regeneration
+            # shipped under an unchanged tag.
+            body=$(printf '%s\n\nWrapper changes shipped by this regeneration (WRAPPER_VERSION %s):\n%s' \
+              "$body" "$WRAPPER_VERSION" "$WRAPPER_COMMITS")
+          fi
           existing=$(gh pr list --head "$branch" --json number --jq '.[0].number // empty')
           if [ -n "$existing" ]; then
             gh pr edit "$existing" --title "$title" --body "$body"
