@@ -203,5 +203,16 @@ class HotshotBumpStepTests(unittest.TestCase):
         self.assertEqual(len(self.created()), 1)
 
 
+class NotifyFailureCheckoutTests(unittest.TestCase):
+    def test_runs_the_default_branch_script_not_the_pushed_one(self):
+        # The job holds issues: write and runs scripts/tracking-issue.sh, so
+        # it must not take that script from a branch the deploy key pushed.
+        job = WORKFLOW.read_text(encoding="utf-8").split("  notify-failure:\n", 1)[1]
+        self.assertEqual(job.count("uses: actions/checkout@"), 1)
+        checkout = job.split("uses: actions/checkout@", 1)[1].split("- name:", 1)[0]
+        self.assertIn("ref: ${{ github.event.repository.default_branch }}", checkout)
+        self.assertIn("persist-credentials: false", checkout)
+
+
 if __name__ == "__main__":
     unittest.main()
