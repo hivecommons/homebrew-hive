@@ -351,6 +351,11 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
   macOS and Linux binaries, so either OS works.
 - Sign off every commit (`git commit -s`) to satisfy the Developer Certificate
   of Origin check.
+- CI fails PRs with AI tool credits in commits. This includes
+  `Co-authored-by:`, `Assisted-by:`, `Generated with`, and `Signed-off-by:`
+  lines that credit a tool, as well as tool author email addresses. See
+  [AI credit in commits](CONTRIBUTING.md#ai-credit-in-commits) for how to fix
+  commits on an existing branch.
 - Generated formula PRs (the long-lived `generated/contribute` and
   `generated/contribute-candidate` branches, force-pushed by each run) are
   opened by the conversion workflow; review them, do not push to them.
