@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -28,6 +29,10 @@ class UpstreamCheckTests(unittest.TestCase):
             (root / 'Formula' / f'{name}.rb').write_text(
                 formula if formula is not None else (ROOT / 'Formula' / f'{name}.rb').read_text()
             )
+            # The step calls ./scripts/tracking-issue.sh from its working tree,
+            # the checkout its job provides; mirror that here.
+            (root / 'scripts').mkdir()
+            shutil.copy(ROOT / 'scripts' / 'tracking-issue.sh', root / 'scripts' / 'tracking-issue.sh')
             gh = root / 'gh'
             gh.write_text(textwrap.dedent('''\
                 #!/usr/bin/env python3
@@ -71,10 +76,17 @@ class UpstreamCheckTests(unittest.TestCase):
                 result, calls = self.run_check(name, pinned, '42')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls[-1][:3], ['issue', 'close', '42'])
-                for existing, event in [('', 'schedule'), ('42', 'workflow_dispatch')]:
+                # A matching scheduled run looks the issue up (through
+                # scripts/tracking-issue.sh) and closes it; a matching manual
+                # dispatch must not even look, because one green dispatch is
+                # not evidence the schedule recovered.
+                for existing, event, expected in [
+                    ('', 'schedule', [['release', 'view'], ['issue', 'list']]),
+                    ('42', 'workflow_dispatch', [['release', 'view']]),
+                ]:
                     result, calls = self.run_check(name, pinned, existing, event)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual([c[:2] for c in calls], [['release', 'view'], ['issue', 'list']])
+                    self.assertEqual([c[:2] for c in calls], expected)
 
     def test_errors_do_not_mutate_issues(self):
         for name in ('crux', 'hotshot'):

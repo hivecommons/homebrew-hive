@@ -97,8 +97,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       issues: write
     steps:
+      # The default branch, not the pushed one: this job can write issues, and
+      # it also runs when open-pr rejects a branch that changed other files.
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+          persist-credentials: false
+
       - name: Open or update the tracking issue on failure, close it on success
         env:
           GH_TOKEN: ${{ github.token }}
@@ -109,16 +118,11 @@ jobs:
         run: |
           set -euo pipefail
           title="hotshot bump PR failing"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ "$RESULT" = failure ]; then
-            body="The \`${GITHUB_WORKFLOW}\` run for \`${BRANCH}\` failed: ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"Check the failed step, then re-run it or open the PR by hand (see the hotshot checklist in Formula/README.md). This issue closes automatically when a later bump run succeeds."
-            fi
-          elif [ "$RESULT" = success ] && [ -n "$existing" ]; then
-            gh issue close "$existing" --comment "Bump run for ${BRANCH} succeeded: ${RUN_URL}"
+            ./scripts/tracking-issue.sh report --title "$title" \
+              --body "The \`${GITHUB_WORKFLOW}\` run for \`${BRANCH}\` failed: ${RUN_URL}" \
+              --footer "Check the failed step, then re-run it or open the PR by hand (see the hotshot checklist in Formula/README.md). This issue closes automatically when a later bump run succeeds."
+          elif [ "$RESULT" = success ]; then
+            ./scripts/tracking-issue.sh recover --title "$title" \
+              --comment "Bump run for ${BRANCH} succeeded: ${RUN_URL}"
           fi
