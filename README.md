@@ -307,8 +307,9 @@ stay buried in a green run's step log. See
 
 `.github/workflows/convert-freshness.yml` runs daily and opens, updates and
 closes a "Convert pipeline stale" tracking issue when the newest scheduled
-`convert.yml` run is older than 12 hours (its job holds `actions: read` and
-`issues: write`). It applies the same check to the weekly drift workflows
+`convert.yml` run is older than 12 hours (its job holds `actions: read`,
+`contents: read` and `issues: write`). It applies the same check to the
+weekly drift workflows
 (`crux.yml`, `hotshot.yml`, `quorum-companion.yml`) on a 14-day threshold,
 opening a "<workflow> stale" tracking issue per workflow when their schedules
 go quiet or their runs stop succeeding, so neither a schedule GitHub silently

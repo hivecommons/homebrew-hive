@@ -25,8 +25,12 @@ jobs:
     timeout-minutes: 10
     permissions:
       actions: read
+      contents: read
       issues: write
     steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
       - name: Open or update the tracking issue when stale, close it when fresh
         env:
           GH_TOKEN: ${{ github.token }}
@@ -48,12 +52,12 @@ jobs:
           # Every gh call returns 1 on failure, and each check runs under
           # `if !` below: this sweep is the only detector for the four
           # workflows, so one failing gh call must fail only its own check,
-          # never the remaining checks (#564).
+          # never the remaining checks (#564). The create / comment / close
+          # decision table is shared with the other scheduled workflows and
+          # lives in scripts/tracking-issue.sh.
           check_workflow() {
             local workflow="$1" title="$2" max_age="$3" runbook="$4" success_max_age="${5:-}"
-            local existing latest age detail body latest_success success_age
-            existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-              --jq "[.[] | select(.title == \"$title\")][0].number // empty") || return 1
+            local latest age detail latest_success success_age
             latest=$(gh run list --workflow "$workflow" --event schedule --limit 1 \
               --json createdAt,conclusion --jq '.[0].createdAt // empty') || return 1
             age=-1
@@ -88,15 +92,12 @@ jobs:
               fi
             fi
             if [ -n "$detail" ]; then
-              body="${detail} Checked by ${RUN_URL}"
-              if [ -n "$existing" ]; then
-                gh issue comment "$existing" --body "$body" || return 1
-              else
-                gh issue create --title "$title" \
-                  --body "$body"$'\n\n'"See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run." || return 1
-              fi
-            elif [ -n "$existing" ]; then
-              gh issue close "$existing" --comment "Scheduled run started at ${latest}: ${RUN_URL}" || return 1
+              ./scripts/tracking-issue.sh report --title "$title" \
+                --body "${detail} Checked by ${RUN_URL}" \
+                --footer "See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run." || return 1
+            else
+              ./scripts/tracking-issue.sh recover --title "$title" \
+                --comment "Scheduled run started at ${latest}: ${RUN_URL}" || return 1
             fi
           }
           # Fault-isolated: a check that errored is recorded here and the run
@@ -120,19 +121,13 @@ jobs:
           # The issue mechanism is what failed, so this report is best effort;
           # a clean sweep closes the issue and exits green.
           sweep_title="Convert freshness check failing"
-          sweep_issue=$(gh issue list --state open --search "\"$sweep_title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$sweep_title\")][0].number // empty") || exit 1
           if [ "${#failed[@]}" -gt 0 ]; then
             printf -v failed_list '%s, ' "${failed[@]}"
             sweep_body="Failed checks: ${failed_list%, }. The daily freshness sweep could not verify those workflows; see the failed step's log. Checked by ${RUN_URL}"
-            if [ -n "$sweep_issue" ]; then
-              gh issue comment "$sweep_issue" --body "$sweep_body" || exit 1
-            else
-              gh issue create --title "$sweep_title" \
-                --body "$sweep_body"$'\n\n'"This issue closes automatically when a daily sweep completes all four checks again." || exit 1
-            fi
+            ./scripts/tracking-issue.sh report --title "$sweep_title" \
+              --body "$sweep_body" \
+              --footer "This issue closes automatically when a daily sweep completes all four checks again." || exit 1
             exit 1
           fi
-          if [ -n "$sweep_issue" ]; then
-            gh issue close "$sweep_issue" --comment "All four checks completed in this sweep: ${RUN_URL}" || exit 1
-          fi
+          ./scripts/tracking-issue.sh recover --title "$sweep_title" \
+            --comment "All four checks completed in this sweep: ${RUN_URL}" || exit 1

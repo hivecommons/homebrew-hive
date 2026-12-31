@@ -19,13 +19,20 @@ converts only via dispatch — so notify-failure reports it directly (#581). The
 freshness sweep also fault-isolates its four
 checks and reports its own failure through a "Convert freshness check failing"
 issue, because it is the only detector for those workflows and a single failed
-gh call used to abort it silently (#564). Each step is a hand-copied shell
-block with the same five-way decision (create / comment / close / leave
-alone / leave alone), and a copy that drifts fails silently: nobody is
-watching a scheduled run's log. hotshot-bump.yml has the same kind of job for
+gh call used to abort it silently (#564). Each step used to be a hand-copied
+shell block carrying the same five-way decision (create / comment / close /
+leave alone / leave alone), and a copy that drifted failed silently: nobody
+is watching a scheduled run's log. That decision table now lives in
+scripts/tracking-issue.sh (`report` = comment-or-create, `recover` =
+close-or-leave, both behind an exact-title lookup); each step keeps only its
+per-signal conditions — which needs.*.result counts as failure, which events
+may close, the per-signal title and runbook — and calls the script.
+hotshot-bump.yml has the same kind of job for
 its push-triggered runs, where any later success closes the issue. These tests pull each step's exact shell out
 of its workflow, stub `gh` with fixture-backed responses that still run the
-workflow's own --jq filters, and check which GitHub write each outcome makes.
+workflow's own --jq filters, and check which GitHub write each outcome makes,
+so both the shared script's decision table and each step's wiring stay
+pinned.
 """
 
 from __future__ import annotations
@@ -199,7 +206,17 @@ class TrackingIssueStepBase(unittest.TestCase):
             "GITHUB_EVENT_NAME": event,
             **env_overrides,
         }
-        proc = subprocess.run(["bash", "-c", step_script(self.workflow, self.step)], env=env, cwd=cwd, capture_output=True, text=True)
+        # The steps call ./scripts/tracking-issue.sh, so they run from the
+        # repository root — the checkout their job provides — unless a test
+        # supplies its own working tree (the upstream checks read a formula
+        # from one).
+        proc = subprocess.run(
+            ["bash", "-c", step_script(self.workflow, self.step)],
+            env=env,
+            cwd=cwd or REPO_ROOT,
+            capture_output=True,
+            text=True,
+        )
         if check:
             self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc
@@ -814,6 +831,11 @@ class CheckUpstreamBase(TrackingIssueStepBase):
         if self.workflow:
             self.title = f"{self.formula} formula behind upstream"
             self.checkout = self.tmp / "checkout"
+            # The step calls ./scripts/tracking-issue.sh from its working tree,
+            # the checkout its job provides; mirror that here.
+            scripts = self.checkout / "scripts"
+            scripts.mkdir(parents=True)
+            shutil.copy(REPO_ROOT / "scripts" / "tracking-issue.sh", scripts / "tracking-issue.sh")
             self.write_formula(f'  url "{self.url(self.pinned)}"\n')
             self.release(self.pinned)
 
