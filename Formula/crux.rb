@@ -12,23 +12,23 @@ class Crux < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/hivecommons/crux/releases/download/v0.6.0/crux_0.6.0_darwin_arm64.tar.gz"
-      sha256 "a87d5a85d011f9ae60f62de0d823f4f639e4dd28cb36be122467ac4a1d9634d4"
+      url "https://github.com/hivecommons/crux/releases/download/v0.7.0/crux_0.7.0_darwin_arm64.tar.gz"
+      sha256 "a063ade44f290040a6b2ea3a8bc00cea40a075ce3b59c56bcfd51df7574dd8dd"
     end
     on_intel do
-      url "https://github.com/hivecommons/crux/releases/download/v0.6.0/crux_0.6.0_darwin_amd64.tar.gz"
-      sha256 "6ecc3e692c4a962cba7116d66da87618ac1271c0d3dcd8ed506f715bbaf0657e"
+      url "https://github.com/hivecommons/crux/releases/download/v0.7.0/crux_0.7.0_darwin_amd64.tar.gz"
+      sha256 "a850fce69c657820f8c50d6dfbc0ebe5d44bd72db1ca7b571faaae99bff444f5"
     end
   end
 
   on_linux do
     on_arm do
-      url "https://github.com/hivecommons/crux/releases/download/v0.6.0/crux_0.6.0_linux_arm64.tar.gz"
-      sha256 "244efc71b66c37e300321601fbe7806f64094f062b339a16deff132ea00bf011"
+      url "https://github.com/hivecommons/crux/releases/download/v0.7.0/crux_0.7.0_linux_arm64.tar.gz"
+      sha256 "abe6e8e4ada850a52643ee97f7ac6f90ef8619082ceb1caacd0a76be07ce24b2"
     end
     on_intel do
-      url "https://github.com/hivecommons/crux/releases/download/v0.6.0/crux_0.6.0_linux_amd64.tar.gz"
-      sha256 "f85db7cc8d2c79223113599b144e984cb44639574589a169a073e403706d0031"
+      url "https://github.com/hivecommons/crux/releases/download/v0.7.0/crux_0.7.0_linux_amd64.tar.gz"
+      sha256 "977914e4365b2b4c741c9fc3a50d89af3e9ae5717fa32fd269c0d43186a6183c"
     end
   end
 
