@@ -1,7 +1,7 @@
 """Tests for the "tracking issue" steps shared by four workflows.
 
 crux.yml, hotshot.yml and quorum-companion.yml also open a "behind upstream"
-issue from their hand-copied "Check upstream release" step; those steps are
+issue from their "Check upstream release" step; those steps are
 covered at the bottom of this file.
 
 convert.yml, crux.yml, hotshot.yml and quorum-companion.yml each end in a notify-failure job that
@@ -19,13 +19,16 @@ converts only via dispatch — so notify-failure reports it directly (#581). The
 freshness sweep also fault-isolates its four
 checks and reports its own failure through a "Convert freshness check failing"
 issue, because it is the only detector for those workflows and a single failed
-gh call used to abort it silently (#564). Each step is a hand-copied shell
-block with the same five-way decision (create / comment / close / leave
-alone / leave alone), and a copy that drifts fails silently: nobody is
-watching a scheduled run's log. hotshot-bump.yml has the same kind of job for
+gh call used to abort it silently (#564). Every step decides only its own
+failure and close conditions and leaves the five-way decision (create /
+comment / close / leave alone / leave alone) to scripts/tracking-issue.sh;
+that table used to be hand-copied into each step, and a copy that drifted
+failed silently because nobody is watching a scheduled run's log (#587).
+hotshot-bump.yml has the same kind of job for
 its push-triggered runs, where any later success closes the issue. These tests pull each step's exact shell out
-of its workflow, stub `gh` with fixture-backed responses that still run the
-workflow's own --jq filters, and check which GitHub write each outcome makes.
+of its workflow, run it (and thereby the shared script) against a stubbed
+`gh` with fixture-backed responses that still run the workflow's own --jq
+filters, and check which GitHub write each outcome makes.
 """
 
 from __future__ import annotations
@@ -199,7 +202,10 @@ class TrackingIssueStepBase(unittest.TestCase):
             "GITHUB_EVENT_NAME": event,
             **env_overrides,
         }
-        proc = subprocess.run(["bash", "-c", step_script(self.workflow, self.step)], env=env, cwd=cwd, capture_output=True, text=True)
+        # The steps report through ./scripts/tracking-issue.sh, so they run
+        # from the repository root (the workspace, in CI) unless a test points
+        # them at a fake checkout instead.
+        proc = subprocess.run(["bash", "-c", step_script(self.workflow, self.step)], env=env, cwd=cwd or REPO_ROOT, capture_output=True, text=True)
         if check:
             self.assertEqual(proc.returncode, 0, proc.stderr)
         return proc
@@ -814,6 +820,12 @@ class CheckUpstreamBase(TrackingIssueStepBase):
         if self.workflow:
             self.title = f"{self.formula} formula behind upstream"
             self.checkout = self.tmp / "checkout"
+            # The step reports through ./scripts/tracking-issue.sh, which the
+            # checkout step provides in CI; mirror it in the fake checkout the
+            # formula is grepped from.
+            checkout_scripts = self.checkout / "scripts"
+            checkout_scripts.mkdir(parents=True)
+            shutil.copy2(REPO_ROOT / "scripts" / "tracking-issue.sh", checkout_scripts / "tracking-issue.sh")
             self.write_formula(f'  url "{self.url(self.pinned)}"\n')
             self.release(self.pinned)
 

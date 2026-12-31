@@ -480,8 +480,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       issues: write
     steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Open or update the tracking issue on failure, close it on success
         env:
           GH_TOKEN: ${{ github.token }}
@@ -501,16 +504,10 @@ jobs:
             title="Convert candidate pipeline failing"
             closes="Scheduled runs convert only stable; this issue closes automatically when a candidate formula is published."
           fi
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [[ " $RESULTS " == *" failure "* ]]; then
             body="The \`${GITHUB_WORKFLOW}\` run failed (resolve/build/publish: ${RESULTS}): ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"See runbooks/convert-stalled.md. $closes"
-            fi
+            ./scripts/tracking-issue.sh report "$title" "$body" \
+              "See runbooks/convert-stalled.md. $closes"
           elif [[ " $RESULTS " == *" cancelled "* && ( "$GITHUB_EVENT_NAME" = repository_dispatch || "$GITHUB_EVENT_NAME" = workflow_dispatch ) ]]; then
             # Only dispatch runs report a cancelled result. A cancelled
             # scheduled stable run stays quiet because the freshness sweep's
@@ -521,16 +518,12 @@ jobs:
             # superseded in the per-channel concurrency group — leaves no
             # trace anywhere else (#581).
             body="The \`${GITHUB_WORKFLOW}\` run was cancelled before it finished (resolve/build/publish: ${RESULTS}; a job hit its timeout-minutes, or the run was superseded): ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"Re-run it (with force=true if its release was already published; see runbooks/convert-stalled.md). $closes"
-            fi
-          elif [[ " $RESULTS " != *" cancelled "* && "$GITHUB_EVENT_NAME" = schedule && -n "$existing" ]]; then
-            gh issue close "$existing" --comment "Scheduled run succeeded: ${RUN_URL}"
-          elif [[ "${CHANNEL:-stable}" = candidate && "${PUBLISH_RESULT:-}" = success && -n "$existing" ]]; then
-            gh issue close "$existing" --comment "Candidate formula published: ${RUN_URL}"
+            ./scripts/tracking-issue.sh report "$title" "$body" \
+              "Re-run it (with force=true if its release was already published; see runbooks/convert-stalled.md). $closes"
+          elif [[ " $RESULTS " != *" cancelled "* && "$GITHUB_EVENT_NAME" = schedule ]]; then
+            ./scripts/tracking-issue.sh close "$title" "Scheduled run succeeded: ${RUN_URL}"
+          elif [[ "${CHANNEL:-stable}" = candidate && "${PUBLISH_RESULT:-}" = success ]]; then
+            ./scripts/tracking-issue.sh close "$title" "Candidate formula published: ${RUN_URL}"
           fi
 
       # A push re-converts to ship a generator or wrapper change. If it fails,
@@ -548,16 +541,10 @@ jobs:
         run: |
           set -euo pipefail
           title="Convert push re-conversion failing"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [[ "$GITHUB_EVENT_NAME" = push && ( " $RESULTS " == *" failure "* || " $RESULTS " == *" cancelled "* ) ]]; then
             body="The push-triggered \`${GITHUB_WORKFLOW}\` run did not finish (resolve/build/publish: ${RESULTS}): ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"The generator or wrapper change on main may not be published, and scheduled runs skip an already-carried digest. Re-run this run (a push re-run keeps the SIF assets a formula already pins), or push a fix. See runbooks/convert-stalled.md. This issue closes automatically when a stable formula is published."
-            fi
-          elif [[ "$PUBLISH_RESULT" = success && "$CHANNEL" = stable && -n "$existing" ]]; then
-            gh issue close "$existing" --comment "Stable formula published: ${RUN_URL}"
+            ./scripts/tracking-issue.sh report "$title" "$body" \
+              "The generator or wrapper change on main may not be published, and scheduled runs skip an already-carried digest. Re-run this run (a push re-run keeps the SIF assets a formula already pins), or push a fix. See runbooks/convert-stalled.md. This issue closes automatically when a stable formula is published."
+          elif [[ "$PUBLISH_RESULT" = success && "$CHANNEL" = stable ]]; then
+            ./scripts/tracking-issue.sh close "$title" "Stable formula published: ${RUN_URL}"
           fi

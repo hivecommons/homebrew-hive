@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import subprocess
 import tempfile
 import textwrap
@@ -28,6 +29,11 @@ class UpstreamCheckTests(unittest.TestCase):
             (root / 'Formula' / f'{name}.rb').write_text(
                 formula if formula is not None else (ROOT / 'Formula' / f'{name}.rb').read_text()
             )
+            # The step reports through ./scripts/tracking-issue.sh, which the
+            # checkout step provides in CI; mirror it in the fake checkout the
+            # formula is grepped from.
+            (root / 'scripts').mkdir()
+            shutil.copy2(ROOT / 'scripts' / 'tracking-issue.sh', root / 'scripts' / 'tracking-issue.sh')
             gh = root / 'gh'
             gh.write_text(textwrap.dedent('''\
                 #!/usr/bin/env python3
@@ -71,10 +77,16 @@ class UpstreamCheckTests(unittest.TestCase):
                 result, calls = self.run_check(name, pinned, '42')
                 self.assertEqual(result.returncode, 0, result.stderr)
                 self.assertEqual(calls[-1][:3], ['issue', 'close', '42'])
-                for existing, event in [('', 'schedule'), ('42', 'workflow_dispatch')]:
+                # A matching run writes nothing. The shared tracking-issue
+                # script looks up the issue only when a branch can act, so a
+                # matching manual dispatch (which may not close) reads nothing
+                # but the release, while a scheduled one still looks before
+                # leaving the issue alone.
+                for existing, event, reads in [('', 'schedule', [['release', 'view'], ['issue', 'list']]),
+                                               ('42', 'workflow_dispatch', [['release', 'view']])]:
                     result, calls = self.run_check(name, pinned, existing, event)
                     self.assertEqual(result.returncode, 0, result.stderr)
-                    self.assertEqual([c[:2] for c in calls], [['release', 'view'], ['issue', 'list']])
+                    self.assertEqual([c[:2] for c in calls], reads)
 
     def test_errors_do_not_mutate_issues(self):
         for name in ('crux', 'hotshot'):

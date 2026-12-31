@@ -81,17 +81,11 @@ jobs:
           latest=$(gh release view --repo hivecommons/quorum-companion --json tagName --jq .tagName)
           [ -n "$latest" ] || { echo "Could not read quorum-companion upstream release" >&2; exit 1; }
           title="quorum-companion cask behind upstream"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ "$pinned" != "$latest" ]; then
             body="Casks/quorum-companion.rb pins ${pinned}; the latest [upstream release](https://github.com/hivecommons/quorum-companion/releases/tag/${latest}) is ${latest}. Bump \`version\` and \`sha256\` together; see the [bump checklist](https://github.com/${GH_REPO}/blob/main/Formula/README.md#bumping-the-quorum-companion-cask). Run: ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" --body "$body"
-            fi
-          elif [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$existing" ]; then
-            gh issue close "$existing" --comment "Scheduled check found quorum-companion at ${pinned}, matching upstream: ${RUN_URL}"
+            ./scripts/tracking-issue.sh report "$title" "$body"
+          elif [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            ./scripts/tracking-issue.sh close "$title" "Scheduled check found quorum-companion at ${pinned}, matching upstream: ${RUN_URL}"
           fi
 
   notify-failure:
@@ -100,8 +94,11 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
+      contents: read
       issues: write
     steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Open or update the tracking issue on failure, close it on success
         env:
           GH_TOKEN: ${{ github.token }}
@@ -112,16 +109,10 @@ jobs:
         run: |
           set -euo pipefail
           title="quorum-companion cask failing"
-          existing=$(gh issue list --state open --search "\"$title\" in:title" --json number,title \
-            --jq "[.[] | select(.title == \"$title\")][0].number // empty")
           if [ "$RESULT" = failure ] || [ "$UPSTREAM_RESULT" = failure ]; then
             body="The \`${GITHUB_WORKFLOW}\` run failed (quorum-companion: ${RESULT}, check-upstream: ${UPSTREAM_RESULT}): ${RUN_URL}"
-            if [ -n "$existing" ]; then
-              gh issue comment "$existing" --body "$body"
-            else
-              gh issue create --title "$title" \
-                --body "$body"$'\n\n'"Check the failed job. A fetch or checksum failure means the pinned upstream asset changed or disappeared; check the hivecommons/quorum-companion release, then see the quorum-companion section of runbooks/rollback.md. This issue closes automatically when a later scheduled run succeeds."
-            fi
-          elif [ "$RESULT" = success ] && [ "$UPSTREAM_RESULT" = success ] && [ "$GITHUB_EVENT_NAME" = schedule ] && [ -n "$existing" ]; then
-            gh issue close "$existing" --comment "Scheduled run succeeded: ${RUN_URL}"
+            ./scripts/tracking-issue.sh report "$title" "$body" \
+              "Check the failed job. A fetch or checksum failure means the pinned upstream asset changed or disappeared; check the hivecommons/quorum-companion release, then see the quorum-companion section of runbooks/rollback.md. This issue closes automatically when a later scheduled run succeeds."
+          elif [ "$RESULT" = success ] && [ "$UPSTREAM_RESULT" = success ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            ./scripts/tracking-issue.sh close "$title" "Scheduled run succeeded: ${RUN_URL}"
           fi
