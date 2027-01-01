@@ -16,6 +16,10 @@ until upgraded; only new installs and upgrades are affected.
   `Install and test contribute formula on macOS` step of the `cask` job, which
   also dry-runs the wrapper under `/bin/bash`; the Linux `formula` job can be
   green while it is red.
+- The weekly `contribute formula assets` workflow
+  (`.github/workflows/contribute-serve-check.yml`) opens a `contribute formula
+  assets failing` issue when a pinned asset on `contribute-<digest12>` returns
+  a 404, missing/zero `Content-Length`, or SHA-256 mismatch.
 - `hive-contribute --wrapper-version` prints an unexpected `image=` digest.
 - Upstream (`hivecommons/hive`) reports the promoted image is bad.
 - `hive-contribute` misbehaves with a known-good `image=` digest: see

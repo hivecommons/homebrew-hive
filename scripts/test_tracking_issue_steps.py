@@ -389,6 +389,11 @@ class QuorumCompanionNotifyFailureTests(UpstreamNotifyFailureBase):
     title = "quorum-companion cask failing"
 
 
+class ContributeServeCheckNotifyFailureTests(NotifyFailureBase):
+    workflow = "contribute-serve-check.yml"
+    title = "contribute formula assets failing"
+
+
 class ConvertNotifyFailureTests(NotifyFailureBase):
     workflow = "convert.yml"
     title = "Convert pipeline failing"
@@ -561,7 +566,13 @@ class FreshnessBase(TrackingIssueStepBase):
                 self.latest_run(timedelta(hours=1), workflow=other)
 
 
-CHECKED_WORKFLOWS = ("convert.yml", "crux.yml", "hotshot.yml", "quorum-companion.yml")
+CHECKED_WORKFLOWS = (
+    "convert.yml",
+    "crux.yml",
+    "hotshot.yml",
+    "quorum-companion.yml",
+    "contribute-serve-check.yml",
+)
 
 
 class ConvertFreshnessTests(FreshnessBase, TrackingIssueContract):
@@ -728,6 +739,11 @@ class QuorumCompanionFreshnessTests(WeeklyFreshnessBase):
     title = "quorum-companion cask stale"
 
 
+class ContributeServeCheckFreshnessTests(WeeklyFreshnessBase):
+    workflow_file = "contribute-serve-check.yml"
+    title = "contribute formula assets stale"
+
+
 class ConvertFreshnessSweepFailureTests(FreshnessBase):
     """A gh call failing mid-sweep must not abort the remaining checks (#564).
 
@@ -759,11 +775,12 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
             self.latest_run(timedelta(hours=1), workflow=workflow)
 
     def test_failed_read_reports_and_keeps_the_later_checks_running(self):
-        """The first check's gh call fails; the other three still run and report."""
+        """The first check's gh call fails; the remaining checks still run and report."""
         self.fail_run_list("convert.yml")
         self.latest_run(timedelta(days=15), workflow="crux.yml")
         self.latest_run(timedelta(hours=1), workflow="hotshot.yml")
         self.latest_run(timedelta(hours=1), workflow="quorum-companion.yml")
+        self.latest_run(timedelta(hours=1), workflow="contribute-serve-check.yml")
         proc = self.run_step(check=False)
         self.assertNotEqual(proc.returncode, 0, "a failed check must leave the run red")
         creates = [w for w in self.writes() if w.action == "issue create"]
@@ -778,7 +795,7 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
     def test_failed_read_comments_on_an_open_sweep_issue(self):
         self.fail_run_list("convert.yml")
         self.fixture("issues.json", [{"number": 41, "title": self.sweep_title}])
-        for workflow in ("crux.yml", "hotshot.yml", "quorum-companion.yml"):
+        for workflow in ("crux.yml", "hotshot.yml", "quorum-companion.yml", "contribute-serve-check.yml"):
             self.latest_run(timedelta(hours=1), workflow=workflow)
         proc = self.run_step(check=False)
         self.assertNotEqual(proc.returncode, 0)
@@ -792,6 +809,7 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
         self.latest_run(timedelta(hours=1), workflow="crux.yml")
         self.latest_run(timedelta(days=15), workflow="hotshot.yml")
         self.latest_run(timedelta(days=15), workflow="quorum-companion.yml")
+        self.latest_run(timedelta(hours=1), workflow="contribute-serve-check.yml")
         self.fixture("issues.json", [{"number": 7, "title": "hotshot formula stale"}])
         (self.stub_dir / "fail-issue-comment").write_text("")
         proc = self.run_step(check=False)

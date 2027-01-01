@@ -7,11 +7,12 @@ name: convert freshness
 # scheduled run within that window: a job that hits its timeout-minutes is
 # cancelled, not failed, so runs that time out every time leave convert.yml's
 # notify-failure quiet while the formula goes stale (#523). The weekly drift
-# workflows (crux.yml, hotshot.yml, quorum-companion.yml) get both checks on a
-# 14-day window: their notify-failure jobs stay quiet when a schedule is
-# disabled (#501) and when a job times out and is cancelled. Each check is
-# fault-isolated, and the sweep reports its own failure through a
-# "Convert freshness check failing" issue (#564).
+# workflows (crux.yml, hotshot.yml, quorum-companion.yml,
+# contribute-serve-check.yml) get both checks on a 14-day window: their
+# notify-failure jobs stay quiet when a schedule is disabled (#501) and when a
+# job times out and is cancelled. Each check is fault-isolated, and the sweep
+# reports its own failure through a "Convert freshness check failing" issue
+# (#564).
 on:
   schedule:
     - cron: "43 7 * * *"
@@ -115,6 +116,9 @@ jobs:
           if ! check_workflow quorum-companion.yml "quorum-companion cask stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
             failed+=("quorum-companion.yml")
           fi
+          if ! check_workflow contribute-serve-check.yml "contribute formula assets stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
+            failed+=("contribute-serve-check.yml")
+          fi
           # The sweep is itself the only detector, so its own failure must be
           # visible too: when a check errored, open or update a tracking issue
           # for the sweep through the same one-issue pattern, then exit red.
@@ -126,8 +130,8 @@ jobs:
             sweep_body="Failed checks: ${failed_list%, }. The daily freshness sweep could not verify those workflows; see the failed step's log. Checked by ${RUN_URL}"
             ./scripts/tracking-issue.sh report --title "$sweep_title" \
               --body "$sweep_body" \
-              --footer "This issue closes automatically when a daily sweep completes all four checks again." || exit 1
+              --footer "This issue closes automatically when a daily sweep completes all five checks again." || exit 1
             exit 1
           fi
           ./scripts/tracking-issue.sh recover --title "$sweep_title" \
-            --comment "All four checks completed in this sweep: ${RUN_URL}" || exit 1
+            --comment "All five checks completed in this sweep: ${RUN_URL}" || exit 1
