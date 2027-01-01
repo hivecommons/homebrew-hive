@@ -29,6 +29,24 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 Sign off every commit (`git commit -s`) for the Developer Certificate of
 Origin check.
 
+### AI credit in commits
+
+The tap’s [AI credit check](.github/workflows/ai-credit-check.yml) fails a pull
+request if any of its commits credits an AI tool. This includes
+`Co-authored-by:`, `Assisted-by:`, `Generated with`, and `Signed-off-by:`
+lines that credit a tool, as well as a commit with the tool’s own author
+email address. Keep your own DCO sign-off and any `Co-authored-by:` trailers
+that credit people.
+
+If CI fails, open the **No AI credit lines in commits** job summary for the
+affected commits and the rewrite commands. For a credit line on your latest
+commit, run `git commit --amend` and delete the line in your editor. For older
+commits, follow the rewrite commands in the job summary. If the check reports
+your commit as written by a tool, amend that commit with
+`git commit --amend --reset-author -s` using your own Git identity and remove
+any tool credit or tool sign-off from the message. If you already pushed the
+branch, update your fork with `git push --force-with-lease`.
+
 ## Finding something to work on
 
 - [`good first issue`](https://github.com/hivecommons/homebrew-hive/labels/good%20first%20issue)
@@ -48,3 +66,6 @@ Ask on [Discord](https://hivecommons.dev/discord) or bring it to the biweekly
 
 For review, governance and the AI-agent contribution policy, see the org-wide
 [contributing guide](https://github.com/hivecommons/.github/blob/main/CONTRIBUTING.md).
+
+The tap’s [commit credit rule](#ai-credit-in-commits) takes precedence here
+where the org-wide AI policy tolerates model co-author trailers.
