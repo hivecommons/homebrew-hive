@@ -42,6 +42,13 @@ producer of formula updates.
   check failing` issue when one of its checks errors mid-sweep (a `gh` call
   failing on a rate limit, a 5xx or a permissions regression) and leaves the
   run red; the checks that did not fail still ran (#564).
+- The weekly `contribute formula assets` workflow
+  (`.github/workflows/contribute-serve-check.yml`) opens a `contribute formula
+  assets failing` issue if any asset pinned by `Formula/contribute.rb` on
+  `main` fails its serve-check (404, missing/zero `Content-Length`, or SHA-256
+  mismatch; manifest SHA-256 every week, full SIF SHA-256 on the first Monday
+  of each month or when dispatched with `full_checksum=true`). Recover with
+  `force=true` or restore the release; see [Recover](#recover).
 - `hive-contribute --wrapper-version` on a fresh install prints an `image=`
   digest that differs from the current upstream `stable` digest:
 
@@ -226,21 +233,22 @@ the window, which takes more than one missed run — and the issue closes at
 the next check that finds a success within the window.
 
 The same workflow also checks the weekly drift workflows — `crux.yml`,
-`hotshot.yml` and `quorum-companion.yml` — whose `notify-failure` jobs only
-fire when a run actually executes, so a schedule GitHub silently disabled
-would otherwise make the drift signal disappear without an issue (#501). When
-a scheduled run of one of them has not started, or none has succeeded, within
-14 days (twice the weekly period), it opens or updates an issue titled
-`crux formula stale`, `hotshot formula stale` or `quorum-companion cask stale`,
-and closes it at the next daily check that finds a fresh scheduled run and
-success. If runs start but do not succeed, open the newest one and check for a
-job timeout; otherwise re-enable the schedule in the Actions tab, or any push or
-manual dispatch of that workflow resets the 60-day timer.
+`hotshot.yml`, `quorum-companion.yml` and `contribute-serve-check.yml` — whose
+`notify-failure` jobs only fire when a run actually executes, so a schedule
+GitHub silently disabled would otherwise make the drift signal disappear
+without an issue (#501). When a scheduled run of one of them has not started,
+or none has succeeded, within 14 days (twice the weekly period), it opens or
+updates an issue titled `crux formula stale`, `hotshot formula stale`,
+`quorum-companion cask stale` or `contribute formula assets stale`, and closes
+it at the next daily check that finds a fresh scheduled run and success. If runs
+start but do not succeed, open the newest one and check for a job timeout;
+otherwise re-enable the schedule in the Actions tab, or any push or manual
+dispatch of that workflow resets the 60-day timer.
 
-Each of the four checks is fault-isolated: one failing `gh` call fails only
+Each of the five checks is fault-isolated: one failing `gh` call fails only
 its own check, the remaining checks still run, the run fails red, and the
 workflow opens or updates a `Convert freshness check failing` issue naming
-the checks that errored; it closes at the next sweep that completes all four
+the checks that errored; it closes at the next sweep that completes all five
 checks (#564). A red `convert freshness` run with no such issue means the
 report itself could not be written — read the run log.
 
