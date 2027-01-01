@@ -280,6 +280,26 @@ class DeleteTests(unittest.TestCase):
         self.assertIn("- stable: keep=1 prune-candidates=1\n", text)
         self.assertIn("- dry run: nothing was deleted\n", text)
 
+    def test_step_summary_write_failure_warns_and_still_updates_tracking_issue(self):
+        releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
+        with tempfile.TemporaryDirectory() as tmp:
+            with mock.patch.dict(os.environ, {"GITHUB_STEP_SUMMARY": tmp}), \
+                    mock.patch.object(prune, "fetch_releases", return_value=releases), \
+                    mock.patch.object(prune, "protected_tags", return_value=set()), \
+                    mock.patch.object(prune, "gh_cli", return_value="\n") as cli, \
+                    mock.patch("sys.argv", [
+                        "prune", "--repo", "o/r", "--keep", "1", "--min-age-days", "14", "--track-issue",
+                    ]), \
+                    mock.patch("builtins.print") as out:
+                code = prune.main()
+        self.assertEqual(code, 0)
+        stderr = [c.args[0] for c in out.call_args_list if c.kwargs.get("file") is prune.sys.stderr]
+        self.assertTrue(
+            any(line.startswith("warning: could not write the step summary:") for line in stderr),
+            stderr,
+        )
+        self.assertEqual([c.args[:2] for c in cli.call_args_list], [("issue", "list"), ("issue", "create")])
+
     def test_failure_annotates_the_run(self):
         releases = [rel("contribute-aaaaaaaaaaaa", 40), rel("contribute-bbbbbbbbbbbb", 50)]
         with mock.patch.dict(os.environ, {"GITHUB_ACTIONS": "true"}), \
