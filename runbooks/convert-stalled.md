@@ -46,8 +46,9 @@ producer of formula updates.
   (`.github/workflows/contribute-serve-check.yml`) opens a `contribute formula
   assets failing` issue if any asset pinned by `Formula/contribute.rb` on
   `main` fails its serve-check (404, missing/zero `Content-Length`, or SHA-256
-  mismatch). Recover with `force=true` or restore the release; see
-  [Recover](#recover).
+  mismatch; manifest SHA-256 every week, full SIF SHA-256 on the first Monday
+  of each month or when dispatched with `full_checksum=true`). Recover with
+  `force=true` or restore the release; see [Recover](#recover).
 - `hive-contribute --wrapper-version` on a fresh install prints an `image=`
   digest that differs from the current upstream `stable` digest:
 

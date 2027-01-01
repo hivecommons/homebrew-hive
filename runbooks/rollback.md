@@ -19,7 +19,9 @@ until upgraded; only new installs and upgrades are affected.
 - The weekly `contribute formula assets` workflow
   (`.github/workflows/contribute-serve-check.yml`) opens a `contribute formula
   assets failing` issue when a pinned asset on `contribute-<digest12>` returns
-  a 404, missing/zero `Content-Length`, or SHA-256 mismatch.
+  a 404, missing/zero `Content-Length`, or SHA-256 mismatch (manifest SHA-256
+  every week; full SIF SHA-256 on the first Monday of each month or when
+  dispatched with `full_checksum=true`).
 - `hive-contribute --wrapper-version` prints an unexpected `image=` digest.
 - Upstream (`hivecommons/hive`) reports the promoted image is bad.
 - `hive-contribute` misbehaves with a known-good `image=` digest: see

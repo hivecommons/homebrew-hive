@@ -51,7 +51,7 @@ jobs:
           # One staleness check per scheduled workflow:
           # <workflow> <tracking-issue title> <max age in seconds> <runbook> [success max age in seconds]
           # Every gh call returns 1 on failure, and each check runs under
-          # `if !` below: this sweep is the only detector for the four
+          # `if !` below: this sweep is the only detector for the five
           # workflows, so one failing gh call must fail only its own check,
           # never the remaining checks (#564). The create / comment / close
           # decision table is shared with the other scheduled workflows and

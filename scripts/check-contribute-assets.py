@@ -11,6 +11,7 @@ from __future__ import annotations
 import argparse
 from dataclasses import dataclass
 import hashlib
+import http.client
 from pathlib import Path
 import re
 import sys
@@ -147,7 +148,7 @@ def main(argv: list[str] | None = None) -> int:
         assets = parse_contribute_formula(text)
         for line in check_assets(assets, full_sif_checksums=args.full_sif_checksums):
             print(line)
-    except (OSError, ValueError, RuntimeError, urllib.error.URLError) as exc:
+    except (OSError, ValueError, RuntimeError, urllib.error.URLError, http.client.HTTPException) as exc:
         print(f"ERROR: {exc}", file=sys.stderr)
         return 1
     return 0

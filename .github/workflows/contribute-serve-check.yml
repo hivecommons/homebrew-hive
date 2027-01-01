@@ -4,7 +4,7 @@ name: contribute formula assets
 # assets on contribute-<digest12> (the 93-byte manifest plus arm64 and amd64
 # SIFs). Once main carries the current stable digest, convert.yml skips build
 # and publish without downloading any pinned asset, and Tap CI only runs on
-# PRs and pushes. This weekly job verifies those pinned assets are still
+# PRs, pushes, and manual dispatches. This weekly job verifies those pinned assets are still
 # served: every run SHA-256-verifies the manifest and HEAD-checks both SIFs,
 # and the first Monday of each month (or workflow_dispatch with
 # full_checksum=true) streams both SIFs to verify their full SHA-256 digests.
