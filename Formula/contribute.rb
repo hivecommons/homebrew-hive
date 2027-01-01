@@ -6,8 +6,8 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20261231.081208.4f309608494f"
-  sha256 "cf38c34260bd3d104cbc28f59ebdf6b6bfbc1bfe8d80b7a3c2207ac2b106a42d"
+  version "20270101.232532.4f309608494f"
+  sha256 "eb1081056ebdfb91c0b1115ac9bd8caeb7454bfa5e412c168f8368b0c5f0606c"
   license "Apache-2.0"
 
   on_linux do
@@ -16,11 +16,11 @@ class Contribute < Formula
     resource "sif" do
       on_arm do
         url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-arm64.sif"
-        sha256 "bd959231437be21ff888b283e397799a14dda873d2faed264b0f27c511ce4e14"
+        sha256 "b6c867d83f0bc0bd33c16ea1220df940ea66a75b882925d14f210382b1478665"
       end
       on_intel do
         url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif"
-        sha256 "819411d76886b7b43aa732d09575ec6d97fcf5af02b5b552b23d036ab455b304"
+        sha256 "d39e5cd209aa3e01df67733f4bc5e98af0b1346915c0237b370405df672e8d4d"
       end
     end
   end
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20261231.081208.4f309608494f"
+      WRAPPER_VERSION="20270101.232532.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
@@ -561,7 +561,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20261231.081208.4f309608494f",
+      "hive-contribute 20270101.232532.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
