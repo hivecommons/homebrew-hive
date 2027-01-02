@@ -84,6 +84,17 @@ def formula_homepage(name: str) -> str:
     return match.group(1)
 
 
+def hand_maintained_homepages() -> dict[str, str]:
+    """Map every hand-maintained formula and cask to the homepage it declares.
+
+    contribute is generated and its program is the contributor relay in
+    hivecommons/hive, so it has no upstream tracker of its own here.
+    """
+    homepages = {name: formula_homepage(name) for name in formula_names() - {"contribute"}}
+    homepages.update({name: cask_homepage(name) for name in cask_names()})
+    return homepages
+
+
 def wrapper_runtimes() -> set[str]:
     """Return the HIVE_CONTRIBUTE_RUNTIME values the wrapper's validation accepts."""
     text = WRAPPER.read_text()
@@ -186,22 +197,13 @@ class IssueChooserConfigTests(unittest.TestCase):
         urls = [link["url"] for link in self.config["contact_links"]]
         self.assertIn("https://github.com/hivecommons/.github/blob/main/SECURITY.md", urls)
 
-    def test_every_cask_has_an_upstream_contact_link(self):
-        # Like hotshot and crux, an app installed from a cask has its own tracker.
+    def test_every_hand_maintained_package_has_an_upstream_contact_link(self):
+        # Every hand-maintained formula and cask has its own upstream tracker,
+        # pinned to the homepage its formula or cask declares.
         urls = [link["url"] for link in self.config["contact_links"]]
-        for name in cask_names():
-            with self.subTest(cask=name):
-                tracker = cask_homepage(name) + "/issues"
-                self.assertTrue(any(url.startswith(tracker) for url in urls), tracker)
-
-    def test_every_hand_maintained_formula_has_an_upstream_contact_link(self):
-        # crux moved to hivecommons/crux (crux#192; the hive mirror was retired
-        # in hivecommons/hive#23890), so a runtime bug goes to the formula's
-        # own homepage tracker, not to this tap or the retired mirror.
-        urls = [link["url"] for link in self.config["contact_links"]]
-        for name in formula_names() - {"contribute"}:
-            with self.subTest(formula=name):
-                tracker = formula_homepage(name) + "/issues"
+        for name, homepage in hand_maintained_homepages().items():
+            with self.subTest(package=name):
+                tracker = homepage + "/issues"
                 self.assertTrue(any(url.startswith(tracker) for url in urls), tracker)
 
     def test_community_contact_links_match_hive(self):
@@ -353,15 +355,14 @@ class BugReportContractTests(unittest.TestCase):
 
     def test_upstream_trackers_are_named_for_hand_maintained_formulae(self):
         intro = self.form["body"][0]["attributes"]["value"]
-        # The contributor relay itself is developed in hivecommons/hive, so its
-        # routing line keeps naming that tracker.
+        # The contributor relay is developed in hivecommons/hive, so its
+        # tracker is pinned directly; every hand-maintained formula and cask
+        # must instead match the homepage its formula or cask declares, so a
+        # retired mirror cannot stay routed here (#602).
         self.assertIn("https://github.com/hivecommons/hive/issues", intro)
-        for name in formula_names() - {"contribute"}:
-            with self.subTest(formula=name):
-                self.assertIn(formula_homepage(name) + "/issues", intro)
-        for name in cask_names():
-            with self.subTest(cask=name):
-                self.assertIn(cask_homepage(name) + "/issues", intro)
+        for name, homepage in hand_maintained_homepages().items():
+            with self.subTest(package=name):
+                self.assertIn(homepage + "/issues", intro)
 
 
 @unittest.skipUnless(yaml, "PyYAML not installed")
