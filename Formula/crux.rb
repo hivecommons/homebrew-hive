@@ -42,8 +42,9 @@ class Crux < Formula
       since crux#192 (the hive-side mirror was retired in hivecommons/hive#23890).
       File issues and pull requests in hivecommons/crux.
 
-        crux serve --socket /tmp/crux.sock
-        crux --server /tmp/crux.sock ps
+        mkdir -m 700 /tmp/crux-trial
+        crux serve --socket /tmp/crux-trial/crux.sock
+        crux --server /tmp/crux-trial/crux.sock ps
     EOS
   end
 
