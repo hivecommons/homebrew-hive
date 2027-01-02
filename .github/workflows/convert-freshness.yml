@@ -8,7 +8,7 @@ name: convert freshness
 # cancelled, not failed, so runs that time out every time leave convert.yml's
 # notify-failure quiet while the formula goes stale (#523). The weekly drift
 # workflows (crux.yml, hotshot.yml, quorum-companion.yml,
-# contribute-serve-check.yml) get both checks on a 14-day window: their
+# contribute-serve-check.yml, osv-lockfile-scan.yml) get both checks on a 14-day window: their
 # notify-failure jobs stay quiet when a schedule is disabled (#501) and when a
 # job times out and is cancelled. Each check is fault-isolated, and the sweep
 # reports its own failure through a "Convert freshness check failing" issue
@@ -51,7 +51,7 @@ jobs:
           # One staleness check per scheduled workflow:
           # <workflow> <tracking-issue title> <max age in seconds> <runbook> [success max age in seconds]
           # Every gh call returns 1 on failure, and each check runs under
-          # `if !` below: this sweep is the only detector for the five
+          # `if !` below: this sweep is the only detector for the six
           # workflows, so one failing gh call must fail only its own check,
           # never the remaining checks (#564). The create / comment / close
           # decision table is shared with the other scheduled workflows and
@@ -119,6 +119,9 @@ jobs:
           if ! check_workflow contribute-serve-check.yml "contribute formula assets stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
             failed+=("contribute-serve-check.yml")
           fi
+          if ! check_workflow osv-lockfile-scan.yml "OSV lockfile scan stale" "$WEEKLY_MAX_AGE_SECONDS" "runbooks/convert-stalled.md#automated-detection" "$WEEKLY_MAX_AGE_SECONDS"; then
+            failed+=("osv-lockfile-scan.yml")
+          fi
           # The sweep is itself the only detector, so its own failure must be
           # visible too: when a check errored, open or update a tracking issue
           # for the sweep through the same one-issue pattern, then exit red.
@@ -130,8 +133,8 @@ jobs:
             sweep_body="Failed checks: ${failed_list%, }. The daily freshness sweep could not verify those workflows; see the failed step's log. Checked by ${RUN_URL}"
             ./scripts/tracking-issue.sh report --title "$sweep_title" \
               --body "$sweep_body" \
-              --footer "This issue closes automatically when a daily sweep completes all five checks again." || exit 1
+              --footer "This issue closes automatically when a daily sweep completes all six checks again." || exit 1
             exit 1
           fi
           ./scripts/tracking-issue.sh recover --title "$sweep_title" \
-            --comment "All five checks completed in this sweep: ${RUN_URL}" || exit 1
+            --comment "All six checks completed in this sweep: ${RUN_URL}" || exit 1

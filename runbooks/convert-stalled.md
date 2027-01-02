@@ -233,22 +233,22 @@ the window, which takes more than one missed run — and the issue closes at
 the next check that finds a success within the window.
 
 The same workflow also checks the weekly drift workflows — `crux.yml`,
-`hotshot.yml`, `quorum-companion.yml` and `contribute-serve-check.yml` — whose
+`hotshot.yml`, `quorum-companion.yml`, `contribute-serve-check.yml` and `osv-lockfile-scan.yml` — whose
 `notify-failure` jobs only fire when a run actually executes, so a schedule
 GitHub silently disabled would otherwise make the drift signal disappear
 without an issue (#501). When a scheduled run of one of them has not started,
 or none has succeeded, within 14 days (twice the weekly period), it opens or
 updates an issue titled `crux formula stale`, `hotshot formula stale`,
-`quorum-companion cask stale` or `contribute formula assets stale`, and closes
+`quorum-companion cask stale`, `contribute formula assets stale` or `OSV lockfile scan stale`, and closes
 it at the next daily check that finds a fresh scheduled run and success. If runs
 start but do not succeed, open the newest one and check for a job timeout;
 otherwise re-enable the schedule in the Actions tab, or any push or manual
 dispatch of that workflow resets the 60-day timer.
 
-Each of the five checks is fault-isolated: one failing `gh` call fails only
+Each of the six checks is fault-isolated: one failing `gh` call fails only
 its own check, the remaining checks still run, the run fails red, and the
 workflow opens or updates a `Convert freshness check failing` issue naming
-the checks that errored; it closes at the next sweep that completes all five
+the checks that errored; it closes at the next sweep that completes all six
 checks (#564). A red `convert freshness` run with no such issue means the
 report itself could not be written — read the run log.
 

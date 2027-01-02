@@ -11,6 +11,7 @@ name: OSV lockfile scan
 # with a notice and starts covering this repository automatically once a
 # supported lockfile appears.
 on:
+  workflow_dispatch:
   schedule:
     - cron: '23 4 * * 1' # weekly, on the default branch
   pull_request:
@@ -31,3 +32,33 @@ jobs:
   osv-lockfile-scan:
     uses: hivecommons/hive/.github/workflows/osv-lockfile-scan.yml@18d3231fde40776283585d9ed66784d453e70467 # v6
 
+
+  notify-failure:
+    needs: [osv-lockfile-scan]
+    if: always() && (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+      issues: write
+    steps:
+      - name: Checkout tap
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Open or update the tracking issue on failure, close it on success
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RESULT: ${{ needs.osv-lockfile-scan.result }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          set -euo pipefail
+          title="OSV lockfile scan failing"
+          if [ "$RESULT" = failure ]; then
+            ./scripts/tracking-issue.sh report --title "$title" \
+              --body "The \`${GITHUB_WORKFLOW}\` run failed (osv-lockfile-scan: ${RESULT}): ${RUN_URL}" \
+              --footer "Check the failed job: a known-vulnerable dependency in a lockfile, or a scan error. See https://github.com/hivecommons/hive/blob/v6/src/docs/osv-lockfile-scan-gate.md. This issue closes automatically when a later scheduled run succeeds."
+          elif [ "$RESULT" = success ] && [ "$GITHUB_EVENT_NAME" = schedule ]; then
+            ./scripts/tracking-issue.sh recover --title "$title" \
+              --comment "Scheduled run succeeded: ${RUN_URL}"
+          fi
