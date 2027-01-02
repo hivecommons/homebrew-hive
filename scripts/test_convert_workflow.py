@@ -887,6 +887,62 @@ class CommitFormulaStepTests(unittest.TestCase):
         self.assertTrue(any(c.startswith("pr edit 12 ") for c in calls), calls)
         self.assertFalse(any(c.startswith("pr create") for c in calls), calls)
 
+    def advance_main(self) -> str:
+        """Land a workflow change on origin's main behind the checkout's back."""
+        other = self.root / "other"
+        self.git("clone", "-q", "-b", "main", "origin.git", "other", cwd=self.root)
+        (other / ".github" / "workflows").mkdir(parents=True)
+        (other / ".github" / "workflows" / "x.yml").write_text("changed\n")
+        self.git("add", "-A", cwd=other)
+        self.git("-c", "user.name=t", "-c", "user.email=t@example.com", "commit", "-qm", "workflow", cwd=other)
+        self.git("push", "-q", "origin", "HEAD:main", cwd=other)
+        return self.git("rev-parse", "HEAD", cwd=other)
+
+    def reject_pushes(self, count: int) -> Path:
+        """Make origin refuse the first `count` pushes; return the attempt log."""
+        log = self.root / "pushes"
+        hook = self.root / "origin.git" / "hooks" / "pre-receive"
+        hook.parent.mkdir(exist_ok=True)
+        hook.write_text(f'#!/bin/sh\necho x >> "{log}"\n[ "$(wc -l < "{log}")" -gt {count} ]\n')
+        hook.chmod(0o755)
+        return log
+
+    def test_branch_is_cut_from_current_main_not_the_checked_out_sha(self):
+        # A branch cut from a SHA older than a workflow change on main is
+        # refused without the `workflows` permission (#617).
+        main = self.advance_main()
+        self.formula.write_text("new\n")
+        self.run_step()
+        self.assertEqual(self.pushed("%P"), main)
+        changed = self.git("diff", "--name-only", "main", self.BRANCH, cwd=self.root / "origin.git")
+        self.assertEqual(changed, "Formula/contribute.rb")
+
+    def test_new_untracked_formula_is_committed_on_current_main(self):
+        # Formula/contribute-candidate.rb does not exist on main.
+        main = self.advance_main()
+        (self.work / "Formula" / "contribute-candidate.rb").write_text("new\n")
+        self.run_step(FORMULA="contribute-candidate", CHANNEL="candidate")
+        origin = self.root / "origin.git"
+        self.assertEqual(self.git("rev-parse", "generated/contribute-candidate^", cwd=origin), main)
+        self.assertEqual(
+            self.git("diff", "--name-only", "main", "generated/contribute-candidate", cwd=origin),
+            "Formula/contribute-candidate.rb")
+
+    def test_rejected_push_is_retried(self):
+        log = self.reject_pushes(1)
+        self.formula.write_text("new\n")
+        outputs = self.run_step()
+        self.assertEqual(outputs, {"pr": "77", "head_sha": self.pushed("%H")})
+        self.assertEqual(len(log.read_text().split()), 2)
+
+    def test_persistently_rejected_push_fails_before_touching_prs(self):
+        log = self.reject_pushes(99)
+        self.formula.write_text("new\n")
+        with self.assertRaisesRegex(AssertionError, "pre-receive hook declined"):
+            self.run_step()
+        self.assertEqual(len(log.read_text().split()), 3)
+        self.assertEqual(logged_calls(self.root), [])
+
     def test_closes_only_legacy_per_tag_prs_of_this_channel(self):
         self.formula.write_text("new\n")
         self.fixture("open.json", [

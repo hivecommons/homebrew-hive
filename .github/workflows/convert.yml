@@ -438,11 +438,36 @@ jobs:
           branch="generated/${FORMULA}"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git checkout -b "$branch"
-          git add "Formula/${FORMULA}.rb"
-          git commit -s -m "🌱 tap: generate ${CHANNEL} contribute formula" \
-            -m "Image digest: ${DIGEST}"
-          git push --force origin "$branch"
+          # Commit on top of the current main, not the SHA this run checked out:
+          # the build takes minutes, and once main gains a workflow change a
+          # branch cut from the older SHA carries a different workflow file,
+          # which GitHub refuses from a token without the `workflows`
+          # permission (#617). Retry, since main can move again before the push.
+          generated=$(mktemp)
+          cp "Formula/${FORMULA}.rb" "$generated"
+          pushed=false
+          for attempt in 1 2 3; do
+            git fetch --quiet origin main
+            git checkout --quiet --force -B "$branch" FETCH_HEAD
+            cp "$generated" "Formula/${FORMULA}.rb"
+            git add "Formula/${FORMULA}.rb"
+            if git diff --cached --quiet; then
+              echo "Formula already up to date on main."
+              exit 0
+            fi
+            git commit -s -m "🌱 tap: generate ${CHANNEL} contribute formula" \
+              -m "Image digest: ${DIGEST}"
+            if git push --force origin "$branch"; then
+              pushed=true
+              break
+            fi
+            echo "::warning::push of ${branch} failed (attempt ${attempt}/3)"
+            sleep 5
+          done
+          if [ "$pushed" != true ]; then
+            echo "::error::could not push ${branch}"
+            exit 1
+          fi
           title="✨ tap: generated ${FORMULA} formula ${TAG}"
           body=$(printf 'Generated Formula/%s.rb for %s.\n\nImage digest: %s\nRelease: %s' "$FORMULA" "$TAG" "$DIGEST" "${{ steps.release.outputs.url }}")
           if [ -n "${WRAPPER_COMMITS:-}" ]; then
