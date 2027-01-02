@@ -6,7 +6,7 @@ class Contribute < Formula
   desc "Hive contribute relay wrapper"
   homepage "https://github.com/hivecommons/hive"
   url "https://github.com/hivecommons/homebrew-hive/releases/download/contribute-4f309608494f/hive-contributor-amd64.sif.sha256"
-  version "20270101.232532.4f309608494f"
+  version "20270102.131047.4f309608494f"
   sha256 "eb1081056ebdfb91c0b1115ac9bd8caeb7454bfa5e412c168f8368b0c5f0606c"
   license "Apache-2.0"
 
@@ -33,7 +33,7 @@ class Contribute < Formula
       #!/usr/bin/env bash
       set -euo pipefail
 
-      WRAPPER_VERSION="20270101.232532.4f309608494f"
+      WRAPPER_VERSION="20270102.131047.4f309608494f"
       CHANNEL="stable"
       IMAGE_REF="ghcr.io/hivecommons/hive-contributor@sha256:4f309608494f9fe4555e90a5e3656b8199a9aa77da5347a42602c6a2c0b26035"
       SIF_PATH="#{libexec}/hive-contributor-stable.sif"
@@ -90,6 +90,22 @@ class Contribute < Formula
           usage
           exit 0
           ;;
+      esac
+
+      # Reject bad knob values up front, as HIVE_CONTRIBUTE_RUNTIME is, so a typo
+      # fails here instead of as a false timeout or a bare "unbound variable".
+      if [[ ! "$TMUX_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+        echo "hive-contribute: TMUX_WAIT_SECONDS must be a whole number of seconds (got '$TMUX_WAIT_SECONDS')" >&2
+        exit 2
+      fi
+      # Drop leading zeros so bash arithmetic never reads the value as octal.
+      # Not bash's base-10 prefix: this template is a Ruby `<<~SH` heredoc,
+      # where a hash followed by a dollar sign interpolates a Ruby global.
+      while [[ "$TMUX_WAIT_SECONDS" == 0?* ]]; do TMUX_WAIT_SECONDS="${TMUX_WAIT_SECONDS:1}"; done
+      contributor_mode=$(printf '%s' "${CONTRIBUTOR_MODE:-interactive}" | tr '[:upper:]' '[:lower:]')
+      case "$contributor_mode" in
+        interactive|headless) CONTRIBUTOR_MODE="$contributor_mode" ;;
+        *) echo "hive-contribute: unknown CONTRIBUTOR_MODE=${CONTRIBUTOR_MODE} (expected headless or interactive)" >&2; exit 2 ;;
       esac
 
       host_os=$(uname -s | tr '[:upper:]' '[:lower:]')
@@ -561,7 +577,7 @@ class Contribute < Formula
 
   test do
     assert_match(
-      "hive-contribute 20270101.232532.4f309608494f",
+      "hive-contribute 20270102.131047.4f309608494f",
       shell_output("#{bin}/hive-contribute --wrapper-version"),
     )
     assert_match "Usage: hive-contribute", shell_output("#{bin}/hive-contribute --help")
