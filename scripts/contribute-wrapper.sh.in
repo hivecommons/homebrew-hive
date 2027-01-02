@@ -60,6 +60,19 @@
           ;;
       esac
 
+      # Reject bad knob values up front, as HIVE_CONTRIBUTE_RUNTIME is, so a typo
+      # fails here instead of as a false timeout or a bare "unbound variable".
+      if [[ ! "$TMUX_WAIT_SECONDS" =~ ^[0-9]+$ ]]; then
+        echo "@BINARY@: TMUX_WAIT_SECONDS must be a whole number of seconds (got '$TMUX_WAIT_SECONDS')" >&2
+        exit 2
+      fi
+      TMUX_WAIT_SECONDS=$((10#$TMUX_WAIT_SECONDS))
+      contributor_mode=$(printf '%s' "${CONTRIBUTOR_MODE:-interactive}" | tr '[:upper:]' '[:lower:]')
+      case "$contributor_mode" in
+        interactive|headless) CONTRIBUTOR_MODE="$contributor_mode" ;;
+        *) echo "@BINARY@: unknown CONTRIBUTOR_MODE=${CONTRIBUTOR_MODE} (expected headless or interactive)" >&2; exit 2 ;;
+      esac
+
       host_os=$(uname -s | tr '[:upper:]' '[:lower:]')
       requested_runtime="${HIVE_CONTRIBUTE_RUNTIME:-auto}"
       workspace="${HIVE_WORKSPACE_DIR:-$PWD}"
