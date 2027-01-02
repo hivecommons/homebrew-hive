@@ -66,7 +66,10 @@
         echo "@BINARY@: TMUX_WAIT_SECONDS must be a whole number of seconds (got '$TMUX_WAIT_SECONDS')" >&2
         exit 2
       fi
-      TMUX_WAIT_SECONDS=$((10#$TMUX_WAIT_SECONDS))
+      # Drop leading zeros so bash arithmetic never reads the value as octal.
+      # Not bash's base-10 prefix: this template is a Ruby `<<~SH` heredoc,
+      # where a hash followed by a dollar sign interpolates a Ruby global.
+      while [[ "$TMUX_WAIT_SECONDS" == 0?* ]]; do TMUX_WAIT_SECONDS="${TMUX_WAIT_SECONDS:1}"; done
       contributor_mode=$(printf '%s' "${CONTRIBUTOR_MODE:-interactive}" | tr '[:upper:]' '[:lower:]')
       case "$contributor_mode" in
         interactive|headless) CONTRIBUTOR_MODE="$contributor_mode" ;;

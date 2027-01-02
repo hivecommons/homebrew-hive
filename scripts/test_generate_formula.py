@@ -213,6 +213,16 @@ class RenderTests(unittest.TestCase):
         self.assertNotEqual(proc.returncode, 0)
         self.assertIn("--generated-at", proc.stderr)
 
+    def test_wrapper_template_has_no_ruby_interpolation(self):
+        # The template is emitted inside a Ruby `<<~SH` heredoc, which
+        # interpolates `#{...}`, `#$global`, `#@ivar` and `#@@cvar`. Only the
+        # deliberate `#{libexec}` may appear; anything else is rewritten by
+        # Ruby and fails `brew style` in the convert workflow (issue #614).
+        template = gen.WRAPPER_TEMPLATE.read_text(encoding="utf-8")
+        stray = [m.group(0) for m in re.finditer(r"#(\{[^}]*\}|\$[A-Za-z_0-9]+|@@?[A-Za-z_])", template)
+                 if m.group(0) != "#{libexec}"]
+        self.assertEqual(stray, [])
+
     def test_render_substitutes_every_template_placeholder(self):
         # A placeholder added to contribute-wrapper.sh.in without a matching
         # entry in render_wrapper() would ship verbatim inside the formula's
@@ -482,6 +492,12 @@ class WrapperTests(unittest.TestCase):
             proc = self.run_wrapper("--wrapper-dry-run", env={"TMUX_WAIT_SECONDS": value})
             self.assertEqual(proc.returncode, 2, value)
             self.assertIn("TMUX_WAIT_SECONDS must be a whole number of seconds", proc.stderr)
+
+    def test_tmux_wait_seconds_leading_zeros_are_decimal(self):
+        for value, expected in (("090", "90"), ("0", "0"), ("000", "0"), ("08", "8")):
+            proc = self.run_wrapper("--wrapper-dry-run", env={"TMUX_WAIT_SECONDS": value})
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertIn(f"tmux_wait_seconds={expected}\n", proc.stdout, value)
 
     def test_contributor_mode_is_case_insensitive_and_validated(self):
         proc = self.run_wrapper("--wrapper-dry-run", env={"CONTRIBUTOR_MODE": "HEADLESS"})
