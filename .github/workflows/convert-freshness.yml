@@ -10,7 +10,11 @@ name: convert freshness
 # workflows (crux.yml, hotshot.yml, quorum-companion.yml,
 # contribute-serve-check.yml, osv-lockfile-scan.yml) get both checks on a 14-day window: their
 # notify-failure jobs stay quiet when a schedule is disabled (#501) and when a
-# job times out and is cancelled. Each check is fault-isolated, and the sweep
+# job times out and is cancelled. A workflow with no scheduled run at all is
+# only reported once the workflow itself is older than its window: a newly
+# added workflow has no runs until its first cron fires — up to a week for
+# the weekly drift workflows — and must not open a false stale issue while
+# it waits (#611). Each check is fault-isolated, and the sweep
 # reports its own failure through a "Convert freshness check failing" issue
 # (#564).
 on:
@@ -58,7 +62,7 @@ jobs:
           # lives in scripts/tracking-issue.sh.
           check_workflow() {
             local workflow="$1" title="$2" max_age="$3" runbook="$4" success_max_age="${5:-}"
-            local latest age detail latest_success success_age
+            local latest age detail latest_success success_age created_at created_age recovery
             latest=$(gh run list --workflow "$workflow" --event schedule --limit 1 \
               --json createdAt,conclusion --jq '.[0].createdAt // empty') || return 1
             age=-1
@@ -70,7 +74,25 @@ jobs:
               if [ -n "$latest" ]; then
                 detail="The newest scheduled \`$workflow\` run started at ${latest}, more than $(threshold_for "$max_age") ago."
               else
-                detail="No scheduled \`$workflow\` run was found."
+                # No run to be old: a newly added scheduled workflow has
+                # none until its first cron fires, so only call it stale
+                # once the workflow itself is older than the window (#611).
+                # The workflows API registers a workflow when its file first
+                # reaches GitHub, possibly from a PR branch, so created_at
+                # can only overestimate the workflow's age on the default
+                # branch: the grace may end early for a long-lived PR, but
+                # never hides a genuinely stale workflow. An unreadable
+                # created_at keeps the report: a schedule GitHub silently
+                # disabled (#501) must stay detectable.
+                created_at=$(gh api "repos/$GH_REPO/actions/workflows/$workflow" \
+                  --jq '.created_at // empty') || return 1
+                created_age=-1
+                if [ -n "$created_at" ]; then
+                  created_age=$(( $(date +%s) - $(date -d "$created_at" +%s) ))
+                fi
+                if [ "$created_age" -lt 0 ] || [ "$created_age" -gt "$max_age" ]; then
+                  detail="No scheduled \`$workflow\` run was found."
+                fi
               fi
             elif [ -n "$success_max_age" ]; then
               # Runs are starting on time, but a job that hits its
@@ -97,8 +119,15 @@ jobs:
                 --body "${detail} Checked by ${RUN_URL}" \
                 --footer "See ${runbook}. This issue closes automatically when this check finds a fresh scheduled run." || return 1
             else
+              # The young-workflow skip above reaches here with no run to
+              # name; a leftover stale issue (the workflow file was removed
+              # and re-added, resetting created_at) still closes.
+              recovery="Scheduled run started at ${latest}: ${RUN_URL}"
+              if [ -z "$latest" ]; then
+                recovery="No scheduled \`$workflow\` run yet; \`$workflow\` was added within the last $(threshold_for "$max_age") and its first cron has not fired: ${RUN_URL}"
+              fi
               ./scripts/tracking-issue.sh recover --title "$title" \
-                --comment "Scheduled run started at ${latest}: ${RUN_URL}" || return 1
+                --comment "$recovery" || return 1
             fi
           }
           # Fault-isolated: a check that errored is recorded here and the run
