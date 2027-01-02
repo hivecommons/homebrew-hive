@@ -334,6 +334,15 @@ class FeatureRequestContractTests(unittest.TestCase):
         for name in cask_names():
             self.assertIn(f"Casks/{name}.rb", intro)
 
+    def test_upstream_trackers_are_named_for_hand_maintained_formulae(self):
+        intro = self.form["body"][0]["attributes"]["value"]
+        for name in formula_names() - {"contribute"}:
+            with self.subTest(formula=name):
+                self.assertIn(formula_homepage(name) + "/issues", intro)
+        for name in cask_names():
+            with self.subTest(cask=name):
+                self.assertIn(cask_homepage(name) + "/issues", intro)
+
 
 if __name__ == "__main__":
     unittest.main()
