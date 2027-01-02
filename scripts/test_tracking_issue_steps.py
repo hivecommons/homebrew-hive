@@ -1,14 +1,14 @@
-"""Tests for the "tracking issue" steps shared by five scheduled workflows.
+"""Tests for the "tracking issue" steps shared by six scheduled workflows.
 
 crux.yml, hotshot.yml and quorum-companion.yml also open a "behind upstream"
 issue from their hand-copied "Check upstream release" step; those steps are
 covered at the bottom of this file.
 
-convert.yml, crux.yml, hotshot.yml, quorum-companion.yml and contribute-serve-check.yml each end in a notify-failure job that
+convert.yml, crux.yml, hotshot.yml, quorum-companion.yml, contribute-serve-check.yml and osv-lockfile-scan.yml each end in a notify-failure job that
 keeps exactly one issue open while scheduled runs are red and closes it when
 a later scheduled run is green; convert-freshness.yml does the same for the
 convert.yml schedule itself going quiet and for the weekly drift workflows
-(crux.yml, hotshot.yml, quorum-companion.yml, contribute-serve-check.yml), whose schedules can be silently
+(crux.yml, hotshot.yml, quorum-companion.yml, contribute-serve-check.yml, osv-lockfile-scan.yml), whose schedules can be silently
 disabled the same way. For convert.yml the freshness check also requires a
 recent successful scheduled run, because a job that hits its timeout-minutes
 is cancelled rather than failed and notify-failure then writes nothing while
@@ -16,7 +16,7 @@ every run times out (#523). A cancelled dispatch-triggered run (a job timeout
 or a superseded pending run in the per-channel concurrency group) has no such
 backstop — the sweep queries only scheduled runs and the candidate channel
 converts only via dispatch — so notify-failure reports it directly (#581). The
-freshness sweep also fault-isolates its five
+freshness sweep also fault-isolates its six
 checks and reports its own failure through a "Convert freshness check failing"
 issue, because it is the only detector for those workflows and a single failed
 gh call used to abort it silently (#564). Each step used to be a hand-copied
@@ -394,6 +394,11 @@ class ContributeServeCheckNotifyFailureTests(NotifyFailureBase):
     title = "contribute formula assets failing"
 
 
+class OsvLockfileScanNotifyFailureTests(NotifyFailureBase):
+    workflow = "osv-lockfile-scan.yml"
+    title = "OSV lockfile scan failing"
+
+
 class ConvertNotifyFailureTests(NotifyFailureBase):
     workflow = "convert.yml"
     title = "Convert pipeline failing"
@@ -572,6 +577,7 @@ CHECKED_WORKFLOWS = (
     "hotshot.yml",
     "quorum-companion.yml",
     "contribute-serve-check.yml",
+    "osv-lockfile-scan.yml",
 )
 
 
@@ -744,10 +750,15 @@ class ContributeServeCheckFreshnessTests(WeeklyFreshnessBase):
     title = "contribute formula assets stale"
 
 
+class OsvLockfileScanFreshnessTests(WeeklyFreshnessBase):
+    workflow_file = "osv-lockfile-scan.yml"
+    title = "OSV lockfile scan stale"
+
+
 class ConvertFreshnessSweepFailureTests(FreshnessBase):
     """A gh call failing mid-sweep must not abort the remaining checks (#564).
 
-    The sweep is the only detector for the five scheduled workflows, so its own
+    The sweep is the only detector for the six scheduled workflows, so its own
     error path has to be observable: the check that errored is named in a
     "Convert freshness check failing" tracking issue, the checks after it still
     make their writes, and the run exits non-zero. The issue is what the
@@ -781,6 +792,7 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
         self.latest_run(timedelta(hours=1), workflow="hotshot.yml")
         self.latest_run(timedelta(hours=1), workflow="quorum-companion.yml")
         self.latest_run(timedelta(hours=1), workflow="contribute-serve-check.yml")
+        self.latest_run(timedelta(hours=1), workflow="osv-lockfile-scan.yml")
         proc = self.run_step(check=False)
         self.assertNotEqual(proc.returncode, 0, "a failed check must leave the run red")
         creates = [w for w in self.writes() if w.action == "issue create"]
@@ -795,7 +807,7 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
     def test_failed_read_comments_on_an_open_sweep_issue(self):
         self.fail_run_list("convert.yml")
         self.fixture("issues.json", [{"number": 41, "title": self.sweep_title}])
-        for workflow in ("crux.yml", "hotshot.yml", "quorum-companion.yml", "contribute-serve-check.yml"):
+        for workflow in ("crux.yml", "hotshot.yml", "quorum-companion.yml", "contribute-serve-check.yml", "osv-lockfile-scan.yml"):
             self.latest_run(timedelta(hours=1), workflow=workflow)
         proc = self.run_step(check=False)
         self.assertNotEqual(proc.returncode, 0)
@@ -810,6 +822,7 @@ class ConvertFreshnessSweepFailureTests(FreshnessBase):
         self.latest_run(timedelta(days=15), workflow="hotshot.yml")
         self.latest_run(timedelta(days=15), workflow="quorum-companion.yml")
         self.latest_run(timedelta(hours=1), workflow="contribute-serve-check.yml")
+        self.latest_run(timedelta(hours=1), workflow="osv-lockfile-scan.yml")
         self.fixture("issues.json", [{"number": 7, "title": "hotshot formula stale"}])
         (self.stub_dir / "fail-issue-comment").write_text("")
         proc = self.run_step(check=False)
