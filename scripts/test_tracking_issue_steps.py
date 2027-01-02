@@ -19,7 +19,10 @@ converts only via dispatch — so notify-failure reports it directly (#581). The
 freshness sweep also fault-isolates its six
 checks and reports its own failure through a "Convert freshness check failing"
 issue, because it is the only detector for those workflows and a single failed
-gh call used to abort it silently (#564). Each step used to be a hand-copied
+gh call used to abort it silently (#564). A check whose workflow has no
+scheduled run at all only reports once the workflow itself is older than the
+check window — a newly added workflow has no runs until its first cron fires,
+up to a week for the weekly drift workflows (#611). Each step used to be a hand-copied
 shell block carrying the same five-way decision (create / comment / close /
 leave alone / leave alone), and a copy that drifted failed silently: nobody
 is watching a scheduled run's log. That decision table now lives in
@@ -108,6 +111,23 @@ case "${1:-} ${2:-}" in
     done
     file="$GH_STUB_DIR/release.json"
     [[ -e "$file" ]] || { echo "stub gh: no fixture release.json" >&2; exit 99; }
+    jq -r "$filter" "$file" ;;
+  api\ *)
+    # The freshness sweep reads a workflow's created_at — its onboarding
+    # grace clock (#611) — from the workflows API; one fixture per
+    # workflow, named by the workflow file at the end of the path.
+    workflow_file="${2##*/}"
+    filter=""
+    shift 2
+    while [[ $# -gt 0 ]]; do
+      case "$1" in
+        --jq) filter="$2"; shift 2 ;;
+        *) echo "stub gh: unexpected api flag: $1" >&2; exit 97 ;;
+      esac
+    done
+    file="$GH_STUB_DIR/workflow-$workflow_file.json"
+    [[ -e "$file" ]] || { echo "stub gh: no fixture workflow-$workflow_file.json" >&2; exit 99; }
+    [[ -e "$GH_STUB_DIR/fail-workflow-$workflow_file.json" ]] && { echo "stub gh: simulated failure on workflow-$workflow_file.json" >&2; exit 1; }
     jq -r "$filter" "$file" ;;
   "issue comment")
     [[ -e "$GH_STUB_DIR/fail-issue-comment" ]] && { echo "stub gh: simulated failure on issue comment" >&2; exit 1; }
@@ -568,6 +588,14 @@ class FreshnessBase(TrackingIssueStepBase):
         """The newest scheduled run with --status success."""
         self.fixture(f"runs-{workflow}-success.json", [{"createdAt": iso(age), "conclusion": "success"}])
 
+    def workflow_created(self, age: timedelta, workflow: str = "convert.yml") -> None:
+        """When GitHub first registered the workflow: its onboarding grace clock.
+
+        A workflow with no scheduled run yet is only stale once this is
+        older than the check window (#611).
+        """
+        self.fixture(f"workflow-{workflow}.json", {"created_at": iso(age)})
+
     def fresh_elsewhere(self, exclude: str) -> None:
         """Every other checked workflow has a run fresh enough to stay silent."""
         for other in CHECKED_WORKFLOWS:
@@ -612,9 +640,27 @@ class ConvertFreshnessTests(FreshnessBase, TrackingIssueContract):
     def test_no_scheduled_run_at_all_is_stale(self):
         """A schedule GitHub silently disabled leaves no run to be old."""
         self.fixture("runs-convert.yml.json", [])
+        self.workflow_created(timedelta(days=30))
         self.run_step()
         call = self.assert_only_write("issue create")
         self.assertIn("No scheduled", call.flag("--body"))
+
+    def test_no_scheduled_run_yet_on_a_newly_added_workflow_stays_quiet(self):
+        """A workflow younger than the window has not had its first cron yet (#611)."""
+        self.fixture("runs-convert.yml.json", [])
+        self.workflow_created(timedelta(hours=1))
+        self.run_step()
+        self.assert_no_write()
+
+    def test_no_scheduled_run_yet_closes_a_leftover_stale_issue(self):
+        """A re-added workflow (created_at reset) must not keep its old stale issue open."""
+        self.fixture("runs-convert.yml.json", [])
+        self.workflow_created(timedelta(hours=1))
+        self.existing_issue(31)
+        self.run_step()
+        call = self.assert_only_write("issue close")
+        self.assertEqual(call.argv[2], "31")
+        self.assertIn("first cron has not fired", call.flag("--comment"))
 
     def test_stale_body_names_the_run_and_the_threshold(self):
         self.failing()
@@ -701,10 +747,23 @@ class WeeklyFreshnessBase(FreshnessBase, TrackingIssueContract):
     def test_no_scheduled_run_at_all_is_stale(self):
         """A schedule GitHub silently disabled leaves no run to be old."""
         self.fixture(f"runs-{self.workflow_file}.json", [])
+        self.workflow_created(timedelta(days=60), workflow=self.workflow_file)
         self.run_step()
         call = self.assert_only_write("issue create")
         self.assertIn("No scheduled", call.flag("--body"))
         self.assertIn(self.workflow_file, call.flag("--body"))
+
+    def test_no_scheduled_run_yet_on_a_newly_added_workflow_stays_quiet(self):
+        """A workflow younger than the window has not had its first cron yet (#611).
+
+        The weekly drift workflows run once a week, so a fresh one waits up
+        to seven days for its first cron — that silence is onboarding, not
+        a disabled schedule.
+        """
+        self.fixture(f"runs-{self.workflow_file}.json", [])
+        self.workflow_created(timedelta(days=1), workflow=self.workflow_file)
+        self.run_step()
+        self.assert_no_write()
 
     def test_stale_body_names_the_workflow_and_the_threshold(self):
         self.failing()

@@ -240,7 +240,11 @@ without an issue (#501). When a scheduled run of one of them has not started,
 or none has succeeded, within 14 days (twice the weekly period), it opens or
 updates an issue titled `crux formula stale`, `hotshot formula stale`,
 `quorum-companion cask stale`, `contribute formula assets stale` or `OSV lockfile scan stale`, and closes
-it at the next daily check that finds a fresh scheduled run and success. If runs
+it at the next daily check that finds a fresh scheduled run and success. A
+workflow with no scheduled run at all is only reported once the workflow
+itself is older than its window: a newly added workflow has no runs until its
+first cron fires — up to seven days for the weekly drift workflows — so that
+silence is onboarding, not a disabled schedule (#611). If runs
 start but do not succeed, open the newest one and check for a job timeout;
 otherwise re-enable the schedule in the Actions tab, or any push or manual
 dispatch of that workflow resets the 60-day timer.
