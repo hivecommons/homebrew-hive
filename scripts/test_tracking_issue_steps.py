@@ -397,6 +397,10 @@ class ContributeServeCheckNotifyFailureTests(NotifyFailureBase):
 class OsvLockfileScanNotifyFailureTests(NotifyFailureBase):
     workflow = "osv-lockfile-scan.yml"
     title = "OSV lockfile scan failing"
+    # The scan itself lives in the reusable workflow pinned from hivecommons/hive,
+    # so the issue points at that repository's gate doc rather than a local
+    # runbooks/ page (hotshot-bump.yml points outside runbooks/ the same way).
+    runbook = "https://github.com/hivecommons/hive/blob/v6/src/docs/osv-lockfile-scan-gate.md"
 
 
 class ConvertNotifyFailureTests(NotifyFailureBase):
