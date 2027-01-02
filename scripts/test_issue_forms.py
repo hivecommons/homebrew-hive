@@ -1,10 +1,11 @@
-"""Tests for the GitHub issue forms under .github/ISSUE_TEMPLATE/.
+"""Tests for the GitHub issue forms and pull request template.
 
 GitHub validates issue forms only when someone opens the chooser, so a broken
 form or a stale dropdown is invisible to CI. These tests check the structure
 GitHub requires and pin the dropdowns that enumerate repository facts to
-their sources of truth: the Formula dropdown to Formula/*.rb and Casks/*.rb and
-the Runtime dropdown to the HIVE_CONTRIBUTE_RUNTIME values the wrapper accepts.
+their sources of truth: the Formula dropdown to Formula/*.rb and Casks/*.rb,
+the Runtime dropdown to the HIVE_CONTRIBUTE_RUNTIME values the wrapper accepts,
+and the pull request summary to Formula/README.md's ownership table.
 """
 
 from __future__ import annotations
@@ -55,6 +56,18 @@ def formula_names() -> set[str]:
 
 def cask_names() -> set[str]:
     return {p.stem for p in CASK_DIR.glob("*.rb")}
+
+
+def hand_maintained_names() -> set[str]:
+    ownership = (FORMULA_DIR / "README.md").read_text()
+    names = re.findall(
+        r"^\| `(?:\.\./Casks/)?([^`/]+)\.rb` \| hand-maintained \|",
+        ownership,
+        re.M,
+    )
+    if not names:
+        raise AssertionError("no hand-maintained entries in the ownership table")
+    return set(names)
 
 
 def cask_homepage(name: str) -> str:
@@ -246,6 +259,45 @@ class ContributingGuideTests(unittest.TestCase):
         for name in cask_names():
             with self.subTest(cask=name):
                 self.assertIn(f"Casks/{name}.rb", self.guide)
+
+
+class PullRequestTemplateTests(unittest.TestCase):
+    def setUp(self):
+        self.template = (REPO_ROOT / ".github" / "pull_request_template.md").read_text()
+
+    def test_summary_names_every_hand_maintained_formula_and_cask(self):
+        match = re.search(r"^## Summary\n(.*?)(?=^## )", self.template, re.M | re.S)
+        self.assertIsNotNone(match, "pull request template has no Summary section")
+        for name in hand_maintained_names():
+            with self.subTest(name=name):
+                self.assertIn(f"`{name}`", match.group(1))
+
+    def test_every_cask_has_a_checklist_item(self):
+        checklist = self.template.split("## Checklist", 1)[1]
+        for name in cask_names():
+            with self.subTest(cask=name):
+                self.assertRegex(checklist, rf"(?m)^- \[ \].*`{re.escape(name)}`.*$")
+
+    def test_quorum_companion_checklist_names_cask_validation(self):
+        item = next(
+            (
+                line
+                for line in self.template.splitlines()
+                if line.startswith("- [ ]") and "`quorum-companion`" in line
+            ),
+            "",
+        )
+        self.assertTrue(item, "quorum-companion has no checklist item")
+        for expected in (
+            "#bumping-the-quorum-companion-cask",
+            "`brew style`",
+            "`brew audit --cask --strict`",
+            "`brew fetch --cask`",
+            "install",
+            "`scripts/validate-quorum-companion-bundle.sh`",
+        ):
+            with self.subTest(validation=expected):
+                self.assertIn(expected, item)
 
 
 class HiveDocLinkTests(unittest.TestCase):
