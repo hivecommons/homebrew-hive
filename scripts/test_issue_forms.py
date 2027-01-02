@@ -77,6 +77,13 @@ def cask_homepage(name: str) -> str:
     return match.group(1)
 
 
+def formula_homepage(name: str) -> str:
+    match = re.search(r'^\s*homepage "([^"]+)"', (FORMULA_DIR / f"{name}.rb").read_text(), re.M)
+    if not match:
+        raise AssertionError(f"formula {name} has no homepage")
+    return match.group(1)
+
+
 def wrapper_runtimes() -> set[str]:
     """Return the HIVE_CONTRIBUTE_RUNTIME values the wrapper's validation accepts."""
     text = WRAPPER.read_text()
@@ -185,6 +192,16 @@ class IssueChooserConfigTests(unittest.TestCase):
         for name in cask_names():
             with self.subTest(cask=name):
                 tracker = cask_homepage(name) + "/issues"
+                self.assertTrue(any(url.startswith(tracker) for url in urls), tracker)
+
+    def test_every_hand_maintained_formula_has_an_upstream_contact_link(self):
+        # crux moved to hivecommons/crux (crux#192; the hive mirror was retired
+        # in hivecommons/hive#23890), so a runtime bug goes to the formula's
+        # own homepage tracker, not to this tap or the retired mirror.
+        urls = [link["url"] for link in self.config["contact_links"]]
+        for name in formula_names() - {"contribute"}:
+            with self.subTest(formula=name):
+                tracker = formula_homepage(name) + "/issues"
                 self.assertTrue(any(url.startswith(tracker) for url in urls), tracker)
 
     def test_community_contact_links_match_hive(self):
@@ -336,8 +353,12 @@ class BugReportContractTests(unittest.TestCase):
 
     def test_upstream_trackers_are_named_for_hand_maintained_formulae(self):
         intro = self.form["body"][0]["attributes"]["value"]
-        self.assertIn("https://github.com/hivecommons/hotshot/issues", intro)
+        # The contributor relay itself is developed in hivecommons/hive, so its
+        # routing line keeps naming that tracker.
         self.assertIn("https://github.com/hivecommons/hive/issues", intro)
+        for name in formula_names() - {"contribute"}:
+            with self.subTest(formula=name):
+                self.assertIn(formula_homepage(name) + "/issues", intro)
         for name in cask_names():
             with self.subTest(cask=name):
                 self.assertIn(cask_homepage(name) + "/issues", intro)
@@ -363,6 +384,15 @@ class FeatureRequestContractTests(unittest.TestCase):
             self.assertIn(f"Formula/{name}.rb", intro)
         for name in cask_names():
             self.assertIn(f"Casks/{name}.rb", intro)
+
+    def test_upstream_trackers_are_named_for_hand_maintained_formulae(self):
+        intro = self.form["body"][0]["attributes"]["value"]
+        for name in formula_names() - {"contribute"}:
+            with self.subTest(formula=name):
+                self.assertIn(formula_homepage(name) + "/issues", intro)
+        for name in cask_names():
+            with self.subTest(cask=name):
+                self.assertIn(cask_homepage(name) + "/issues", intro)
 
 
 if __name__ == "__main__":
