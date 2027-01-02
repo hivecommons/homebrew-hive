@@ -478,7 +478,7 @@ class WrapperTests(unittest.TestCase):
         self.assertIn("unknown HIVE_CONTRIBUTE_RUNTIME=firecracker", proc.stderr)
 
     def test_bad_tmux_wait_seconds_is_rejected(self):
-        for value in ("90s", "thirty", ""):
+        for value in ("90s", "thirty", "-5"):
             proc = self.run_wrapper("--wrapper-dry-run", env={"TMUX_WAIT_SECONDS": value})
             self.assertEqual(proc.returncode, 2, value)
             self.assertIn("TMUX_WAIT_SECONDS must be a whole number of seconds", proc.stderr)
